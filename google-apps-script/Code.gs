@@ -348,14 +348,131 @@ function importInitialDbFromSheets_(ss) {
       .reverse();
   }
 
+  // Issuances from Issuance_* tabs if present
+  let issuances = [];
+  const stripNum_ = function (s) {
+    return String(s || "").split(/\r?\n/).map(function (l) { return l.trim().replace(/^\d+\.\s*/, "").trim(); }).filter(function (l) { return l && l !== "—"; }).join("\n");
+  };
+  (meta.issuanceCategories || []).forEach(function (cat) {
+    const sh = ss.getSheetByName(getIssuanceSheetName_(cat));
+    if (!sh || sh.getLastRow() < 2) return;
+    const cols = (meta.issuanceColumns && meta.issuanceColumns[cat]) || CASE_ISSUANCE_COLUMNS;
+    const numCols = Math.max(cols.length + 4, sh.getLastColumn());
+    const rows = sh.getRange(2, 1, sh.getLastRow() - 1, numCols).getValues();
+    rows.forEach(function (r, idx) {
+      const recId = String(r[0] || "").trim();
+      const issNo = String(r[1] || "").trim();
+      if (!recId && !issNo) return;
+      const customFields = {};
+      const rec = {
+        id: recId || ("iss-imp-" + cat.toLowerCase().replace(/\W+/g, "") + "-" + (idx + 1)),
+        issuanceNo: issNo,
+        category: cat,
+        dateIssued: "",
+        originatingDivision: "RD",
+        issuedBy: "",
+        refNo: "",
+        subject: "",
+        remarks: "",
+        status: "Issued / Effective",
+        recipients: [],
+        customFields: customFields,
+        attachmentFile: null,
+        createdBy: "",
+        createdAt: "",
+        updatedAt: "",
+      };
+      cols.forEach(function (col, cIdx) {
+        const rawVal = r[cIdx + 1];
+        if (col.key === "pdfFile") {
+          const u = String(rawVal || "").trim();
+          if (/^https?:\/\//i.test(u)) {
+            const dm = u.match(/\/d\/([a-zA-Z0-9_-]+)/) || u.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+            rec.attachmentFile = { name: (issNo || cat) + ".pdf", driveUrl: u, url: u, driveFileId: dm ? dm[1] : "", storage: "google_drive" };
+          }
+        } else if (col.builtin) {
+          rec[col.key] = col.type === "date" ? fmtDateVal_(rawVal) : String(rawVal == null ? "" : rawVal).trim();
+        } else {
+          let v = col.type === "date" ? fmtDateVal_(rawVal) : String(rawVal == null ? "" : rawVal).trim();
+          if (col.type === "multi_names") v = stripNum_(v);
+          customFields[col.key] = v;
+        }
+      });
+      const tailStart = cols.length + 1;
+      rec.refNo = stripNum_(r[tailStart]);
+      rec.createdBy = String(r[tailStart + 1] || "Records Section").trim();
+      rec.updatedAt = String(r[tailStart + 2] || "").trim();
+      rec.createdAt = rec.updatedAt;
+      issuances.push(rec);
+    });
+  });
+
+  // Mailings from Mailing_* tabs if present
+  let mailings = [];
+  (meta.mailingCouriers || ["PhilPost", "JRS"]).forEach(function (courier) {
+    const sh = ss.getSheetByName(getMailingSheetName_(courier));
+    if (!sh || sh.getLastRow() < 2) return;
+    const rows = sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(28, sh.getLastColumn())).getValues();
+    rows.forEach(function (r, idx) {
+      const recId = String(r[0] || "").trim();
+      const mailNo = String(r[1] || "").trim();
+      if (!recId && !mailNo) return;
+      const names = stripNum_(r[8]).split("\n").filter(Boolean);
+      const dtsNos = stripNum_(r[9]).split("\n");
+      const tracks = stripNum_(r[10]).split("\n");
+      const rDates = stripNum_(r[11]).split("\n");
+      const rowCount = Math.max(names.length, dtsNos.filter(Boolean).length, tracks.filter(Boolean).length);
+      const addressees = [];
+      for (let k = 0; k < rowCount; k++) {
+        addressees.push({ name: names[k] || "", dtsNumber: dtsNos[k] || "", trackingNo: tracks[k] || "", dateReceived: rDates[k] || "" });
+      }
+      const pdfU = String(r[26] || "").trim();
+      const pdfM = pdfU.match(/\/d\/([a-zA-Z0-9_-]+)/) || pdfU.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      mailings.push({
+        id: recId || ("mail-imp-" + courier.toLowerCase() + "-" + (idx + 1)),
+        mailingNo: mailNo,
+        pouchControlNo: String(r[2] || "").trim(),
+        courier: String(r[3] || courier).trim(),
+        dateMailed: fmtDateVal_(r[4]),
+        fromOffice: String(r[5] || "").trim(),
+        instruction: String(r[6] || "").trim(),
+        toCc: String(r[7] || "").trim(),
+        addressees: addressees,
+        recipientName: names.join("\n"),
+        docRefNo: dtsNos.filter(Boolean).join("\n"),
+        trackingNo: tracks.filter(Boolean).join("\n"),
+        dateReceived: rDates.filter(Boolean).join("\n"),
+        docType: String(r[12] || "").trim(),
+        province: String(r[13] || "").trim(),
+        recipientAddress: String(r[14] || "").trim(),
+        transDateReceived: fmtDateVal_(r[15]),
+        transTimeReceived: fmtTimeVal_(r[16]),
+        transReceivedBy: String(r[17] || "").trim(),
+        receivedBy: String(r[17] || "").trim(),
+        transDateReleased: fmtDateVal_(r[18]),
+        transReleaseDateTime: String(r[19] || "").trim(),
+        numberOfMails: String(r[20] || names.length).trim(),
+        subject: String(r[21] || "").trim(),
+        mailedBy: String(r[22] || "").trim(),
+        amount: String(r[23] || "").trim(),
+        status: String(r[24] || "Mailed / In Transit").trim(),
+        remarks: String(r[25] || "").trim(),
+        attachmentFile: /^https?:\/\//i.test(pdfU) ? { name: (mailNo || courier) + ".pdf", driveUrl: pdfU, url: pdfU, driveFileId: pdfM ? pdfM[1] : "", storage: "google_drive" } : null,
+        updatedAt: String(r[27] || "").trim(),
+        createdAt: String(r[27] || "").trim(),
+        recipients: [],
+      });
+    });
+  });
+
   return {
     meta: meta,
     divisions: buildDefaultDivisions_(ss),
     users: users,
     incoming: incoming,
     outgoing: outgoing,
-    issuances: [],
-    mailings: [],
+    issuances: issuances,
+    mailings: mailings,
   };
 }
 

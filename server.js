@@ -549,7 +549,10 @@ function readDb() {
     });
   }
 
-  if (dirty) writeDb(db);
+  if (dirty) {
+    if (IS_VERCEL) writeDbLocalOnly(db);
+    else writeDb(db);
+  }
   return db;
 }
 
@@ -570,20 +573,409 @@ function getActiveAppsScriptUrl(db = null) {
   return DEFAULT_APPS_SCRIPT_URL;
 }
 
+function fetchGoogleSheetGviz(spreadsheetId, sheetName, timeoutMs = 10000) {
+  return new Promise((resolve) => {
+    if (!spreadsheetId || !sheetName) return resolve({ ok: false, rows: [] });
+    const urlStr = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(sheetName)}&headers=0`;
+    try {
+      const u = new URL(urlStr);
+      const req = https.request(
+        { hostname: u.hostname, path: u.pathname + u.search, method: "GET", timeout: timeoutMs },
+        (resp) => {
+          let raw = "";
+          resp.on("data", (c) => (raw += c));
+          resp.on("end", () => {
+            if (resp.statusCode >= 400) return resolve({ ok: false, rows: [] });
+            const m = raw.match(/setResponse\(([\s\S]*)\);?\s*$/);
+            if (!m) return resolve({ ok: false, rows: [] });
+            try {
+              const parsed = JSON.parse(m[1]);
+              if (parsed.status !== "ok" || !parsed.table) return resolve({ ok: false, rows: [] });
+              const rows = (parsed.table.rows || []).map((rw) => (rw && Array.isArray(rw.c) ? rw.c : []));
+              resolve({ ok: true, rows });
+            } catch (_) {
+              resolve({ ok: false, rows: [] });
+            }
+          });
+        }
+      );
+      req.on("error", () => resolve({ ok: false, rows: [] }));
+      req.on("timeout", () => { req.destroy(); resolve({ ok: false, rows: [] }); });
+      req.end();
+    } catch (_) {
+      resolve({ ok: false, rows: [] });
+    }
+  });
+}
+
+function gvizCellText(cell) {
+  if (!cell) return "";
+  if (cell.f != null && String(cell.f).trim() !== "") return String(cell.f).trim();
+  if (cell.v == null) return "";
+  const s = String(cell.v).trim();
+  const dm = s.match(/^Date\((\d{4}),(\d{1,2}),(\d{1,2})(?:,(\d{1,2}),(\d{1,2}),(\d{1,2}))?\)$/);
+  if (dm) {
+    const yyyy = dm[1];
+    const mm = String(Number(dm[2]) + 1).padStart(2, "0");
+    const dd = String(Number(dm[3])).padStart(2, "0");
+    if (dm[4] !== undefined) {
+      let hr = Number(dm[4]);
+      const min = String(Number(dm[5] || 0)).padStart(2, "0");
+      if (Number(yyyy) <= 1900) {
+        const ampm = hr >= 12 ? "PM" : "AM";
+        const h12 = hr % 12 || 12;
+        return `${h12}:${min} ${ampm}`;
+      }
+      return `${yyyy}-${mm}-${dd} ${String(hr).padStart(2, "0")}:${min}`;
+    }
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return s;
+}
+
+function gvizCellIsoDate(cell) {
+  if (!cell) return "";
+  if (cell.v != null) {
+    const dm = String(cell.v).trim().match(/^Date\((\d{4}),(\d{1,2}),(\d{1,2})/);
+    if (dm && Number(dm[1]) > 1900) {
+      return `${dm[1]}-${String(Number(dm[2]) + 1).padStart(2, "0")}-${String(Number(dm[3])).padStart(2, "0")}`;
+    }
+  }
+  const txt = gvizCellText(cell);
+  if (!txt) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(txt)) return txt;
+  const isoPrefix = txt.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoPrefix) return isoPrefix[1];
+  const d = new Date(txt);
+  if (!isNaN(d.getTime()) && d.getFullYear() > 1900) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  return txt;
+}
+
+function stripNumberedLines(text) {
+  return String(text || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^\d+\.\s*/, "").trim())
+    .filter((line) => line && line !== "—")
+    .join("\n");
+}
+
+function extractDrivePdfObject(urlOrName, fallbackName = "Scanned_Document.pdf") {
+  const s = String(urlOrName || "").trim();
+  if (!s) return null;
+  const dm = s.match(/\/d\/([a-zA-Z0-9_-]+)/) || s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (/^https?:\/\//i.test(s)) {
+    return {
+      name: fallbackName,
+      driveUrl: s,
+      url: s,
+      driveFileId: dm ? dm[1] : "",
+      storage: "google_drive",
+    };
+  }
+  return null;
+}
+
+async function hydrateDbFromGoogleSheetTabs() {
+  let baseDb = null;
+  try {
+    if (fs.existsSync(DB_PATH)) {
+      baseDb = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
+    }
+  } catch (_) {}
+  if (!baseDb || typeof baseDb !== "object") {
+    baseDb = buildSeedDatabase();
+  }
+  const spreadsheetId =
+    (baseDb.meta && baseDb.meta.spreadsheetId) ||
+    "1aGcUZqjCA0GSfKoxVLdNG64Q6udj2AZniRRK79r9OZE";
+  const issCats = Array.isArray(baseDb.meta && baseDb.meta.issuanceCategories) && baseDb.meta.issuanceCategories.length
+    ? baseDb.meta.issuanceCategories
+    : ["Order", "Finality", "RCLUPPI", "Resolution", "Erratum", "Writ of Execution", "Interlocutory", "Memo", "Notice"];
+  const mailCouriers = Array.isArray(baseDb.meta && baseDb.meta.mailingCouriers) && baseDb.meta.mailingCouriers.length
+    ? baseDb.meta.mailingCouriers
+    : ["PhilPost", "JRS"];
+
+  const issSheetName = (cat) => "Issuance_" + String(cat || "General").trim().replace(/[:\\/?*\[\]]+/g, " ").replace(/\s+/g, "_").slice(0, 85);
+  const mailSheetName = (c) => "Mailing_" + String(c || "General").trim().replace(/[:\\/?*\[\]]+/g, " ").replace(/\s+/g, "_").slice(0, 85);
+
+  const [incRes, outRes, issResults, mailResults] = await Promise.all([
+    fetchGoogleSheetGviz(spreadsheetId, "Incoming_DTS"),
+    fetchGoogleSheetGviz(spreadsheetId, "Outgoing_DTS"),
+    Promise.all(issCats.map((cat) => fetchGoogleSheetGviz(spreadsheetId, issSheetName(cat)).then((r) => ({ cat, r })))),
+    Promise.all(mailCouriers.map((c) => fetchGoogleSheetGviz(spreadsheetId, mailSheetName(c)).then((r) => ({ courier: c, r })))),
+  ]);
+
+  let hydratedAny = false;
+
+  // 1. Parse Incoming_DTS (validate header so we never misparse Dashboard tab)
+  if (incRes.ok && incRes.rows.length >= 3) {
+    const r0 = gvizCellText(incRes.rows[0][0]).toUpperCase();
+    const r2 = gvizCellText(incRes.rows[2][0]).toUpperCase();
+    if (r0.includes("INCOMING") || r2.includes("CONTROL NO")) {
+      const parsedInc = [];
+      for (let i = 3; i < incRes.rows.length; i++) {
+        const row = incRes.rows[i];
+        const cn = gvizCellText(row[0]);
+        if (!cn) continue;
+        const dateRec = gvizCellIsoDate(row[1]);
+        const ym = cn.match(/(?:^|-)((?:19|20)\d{2})(?:-|$)/) || dateRec.match(/^((?:19|20)\d{2})/);
+        const rec = {
+          controlNo: cn,
+          dtsYear: ym ? ym[1] : String(new Date().getFullYear()),
+          docCategory: cn.toUpperCase().startsWith("I-") ? "Internal" : "External",
+          dateReceived: dateRec,
+          timeReceived: gvizCellText(row[2]),
+          receivedBy: gvizCellText(row[3]),
+          senderName: gvizCellText(row[4]),
+          senderOffice: gvizCellText(row[5]),
+          docType: gvizCellText(row[6]),
+          thru: gvizCellText(row[7]),
+          dateOfDoc: gvizCellIsoDate(row[8]),
+          refNo: gvizCellText(row[9]),
+          subject: gvizCellText(row[10]),
+          attachments: gvizCellText(row[11]),
+          rdDateTime: gvizCellText(row[12]),
+          rdReceivedBy: gvizCellText(row[13]),
+          rdInstructionsTo: gvizCellText(row[14]),
+          rdInstructions: gvizCellText(row[15]),
+          rdTimeFrame: gvizCellText(row[16]),
+          ardDateTime: gvizCellText(row[17]),
+          ardReceivedBy: gvizCellText(row[18]),
+          ardInstructionsTo: gvizCellText(row[19]),
+          ardInstructions: gvizCellText(row[20]),
+          ardTimeFrame: gvizCellText(row[21]),
+          assignedDivision: gvizCellText(row[22]),
+          divDateTime: gvizCellText(row[23]),
+          divReceivedBy: gvizCellText(row[24]),
+          divActionTaken: gvizCellText(row[25]),
+          divChiefName: gvizCellText(row[26]),
+          dateActed: gvizCellIsoDate(row[27]),
+          transmissionMode: gvizCellText(row[28]),
+          addressedTo: gvizCellText(row[29]),
+          pouchCC: gvizCellText(row[30]),
+          recordsDispatchMode: gvizCellText(row[31]),
+          dispatchDetails: gvizCellText(row[32]),
+          returnedAs: gvizCellText(row[33]),
+          dateReturnedBy: gvizCellText(row[34]),
+          archived: gvizCellText(row[35]) === "Archived",
+          history: [],
+        };
+        rec.status = computeIncomingAutoStatus(rec);
+        parsedInc.push(rec);
+      }
+      baseDb.incoming = parsedInc.reverse();
+      hydratedAny = true;
+    }
+  }
+
+  // 2. Parse Outgoing_DTS
+  if (outRes.ok && outRes.rows.length >= 3) {
+    const r0 = gvizCellText(outRes.rows[0][0]).toUpperCase();
+    const r2 = gvizCellText(outRes.rows[2][0]).toUpperCase();
+    if (r0.includes("OUTGOING") || r2.includes("DAR8 REC")) {
+      const parsedOut = [];
+      for (let i = 3; i < outRes.rows.length; i++) {
+        const row = outRes.rows[i];
+        const keyVal = gvizCellText(row[0]);
+        if (!keyVal) continue;
+        const isOfficialRec = /^OUT-/i.test(keyVal);
+        const recipStr = gvizCellText(row[16]);
+        const dateOrig = gvizCellIsoDate(row[1]);
+        const ym = keyVal.match(/(?:^|-)((?:19|20)\d{2})(?:-|$)/) || dateOrig.match(/^((?:19|20)\d{2})/);
+        parsedOut.push({
+          id: `out-sheet-${i - 2}-${keyVal.replace(/[^A-Za-z0-9]/g, "")}`,
+          recNo: isOfficialRec ? keyVal : "",
+          userDocNo: isOfficialRec ? "" : keyVal,
+          dtsYear: ym ? ym[1] : String(new Date().getFullYear()),
+          dateOriginated: dateOrig,
+          originatingDivision: gvizCellText(row[2]),
+          subject: gvizCellText(row[3]),
+          attachments: gvizCellText(row[4]),
+          remarks: gvizCellText(row[5]),
+          preparedBy: gvizCellText(row[6]),
+          docDescription: gvizCellText(row[7]),
+          otherDescription: gvizCellText(row[8]),
+          counterSignBy: gvizCellText(row[9]),
+          counterSignRemarks: gvizCellText(row[10]),
+          approvedBy: gvizCellText(row[11]),
+          approvalRemarks: gvizCellText(row[12]),
+          returnedToOffice: gvizCellText(row[13]),
+          dateReceivedBack: gvizCellText(row[14]),
+          transmissionMode: gvizCellText(row[15]),
+          recipientTo: recipStr,
+          furnishedCopy: recipStr ? recipStr.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [],
+          recipientOffice: gvizCellText(row[17]),
+          recipientAddress: gvizCellText(row[18]),
+          recordsDateReceived: gvizCellIsoDate(row[19]),
+          recordsTimeReceived: gvizCellText(row[20]),
+          recordsReceivedBy: gvizCellText(row[21]),
+          finalDispatchMode: gvizCellText(row[22]),
+          dispatchDetails: gvizCellText(row[23]),
+          dateDispatched: gvizCellIsoDate(row[24]),
+          status: gvizCellText(row[25]) || "Draft / Originating",
+        });
+      }
+      baseDb.outgoing = parsedOut.reverse();
+      hydratedAny = true;
+    }
+  }
+
+  // 3. Parse Issuance_<Category> tabs
+  const parsedIss = [];
+  let sawIssTab = false;
+  for (const { cat, r } of issResults) {
+    if (!r.ok || r.rows.length < 1) continue;
+    const h0 = gvizCellText(r.rows[0][0]).toUpperCase();
+    const h1 = gvizCellText(r.rows[0][1]).toUpperCase();
+    if (h0 !== "RECORD ID" || (!h1.includes("CONTROL") && !h1.includes("ISSUANCE"))) continue;
+    sawIssTab = true;
+    const cols = getServerIssuanceColumnsFor(baseDb, cat);
+    for (let i = 1; i < r.rows.length; i++) {
+      const row = r.rows[i];
+      const recId = gvizCellText(row[0]);
+      const issNo = gvizCellText(row[1]);
+      if (!recId && !issNo) continue;
+      const customFields = {};
+      const rec = {
+        id: recId || `iss-sheet-${cat.toLowerCase().replace(/\W+/g, "")}-${i}`,
+        issuanceNo: issNo,
+        category: cat,
+        dateIssued: "",
+        originatingDivision: "RD",
+        issuedBy: "",
+        refNo: "",
+        subject: "",
+        remarks: "",
+        status: "Issued / Effective",
+        recipients: [],
+        customFields,
+        attachmentFile: null,
+        createdBy: "",
+        createdAt: "",
+        updatedAt: "",
+      };
+      cols.forEach((col, cIdx) => {
+        const cell = row[cIdx + 1];
+        if (col.key === "pdfFile") {
+          rec.attachmentFile = extractDrivePdfObject(gvizCellText(cell), `${issNo || cat}.pdf`);
+        } else if (col.builtin) {
+          rec[col.key] = col.type === "date" ? gvizCellIsoDate(cell) : gvizCellText(cell);
+        } else {
+          let val = col.type === "date" ? gvizCellIsoDate(cell) : gvizCellText(cell);
+          if (col.type === "multi_names") val = stripNumberedLines(val);
+          customFields[col.key] = val;
+        }
+      });
+      const tailStart = cols.length + 1;
+      rec.refNo = stripNumberedLines(gvizCellText(row[tailStart]));
+      rec.createdBy = gvizCellText(row[tailStart + 1]) || "Records Section";
+      rec.updatedAt = gvizCellText(row[tailStart + 2]);
+      rec.createdAt = rec.updatedAt;
+      parsedIss.push(rec);
+    }
+  }
+  if (sawIssTab) {
+    baseDb.issuances = parsedIss;
+    hydratedAny = true;
+  }
+
+  // 4. Parse Mailing_<Courier> tabs
+  const parsedMail = [];
+  let sawMailTab = false;
+  for (const { courier, r } of mailResults) {
+    if (!r.ok || r.rows.length < 1) continue;
+    const h0 = gvizCellText(r.rows[0][0]).toUpperCase();
+    const h1 = gvizCellText(r.rows[0][1]).toUpperCase();
+    if (h0 !== "RECORD ID" || !h1.includes("MAILING")) continue;
+    sawMailTab = true;
+    for (let i = 1; i < r.rows.length; i++) {
+      const row = r.rows[i];
+      const recId = gvizCellText(row[0]);
+      const mailNo = gvizCellText(row[1]);
+      if (!recId && !mailNo) continue;
+      const names = stripNumberedLines(gvizCellText(row[8])).split("\n").filter(Boolean);
+      const dtsNos = stripNumberedLines(gvizCellText(row[9])).split("\n");
+      const tracks = stripNumberedLines(gvizCellText(row[10])).split("\n");
+      const rDates = stripNumberedLines(gvizCellText(row[11])).split("\n");
+      const rowCount = Math.max(names.length, dtsNos.filter(Boolean).length, tracks.filter(Boolean).length);
+      const addressees = [];
+      for (let k = 0; k < rowCount; k++) {
+        addressees.push({
+          name: names[k] || "",
+          dtsNumber: dtsNos[k] || "",
+          trackingNo: tracks[k] || "",
+          dateReceived: rDates[k] || "",
+        });
+      }
+      parsedMail.push({
+        id: recId || `mail-sheet-${courier.toLowerCase()}-${i}`,
+        mailingNo: mailNo,
+        pouchControlNo: gvizCellText(row[2]),
+        courier: gvizCellText(row[3]) || courier,
+        dateMailed: gvizCellIsoDate(row[4]),
+        fromOffice: gvizCellText(row[5]),
+        instruction: gvizCellText(row[6]),
+        toCc: gvizCellText(row[7]),
+        addressees,
+        recipientName: names.join("\n"),
+        docRefNo: dtsNos.filter(Boolean).join("\n"),
+        trackingNo: tracks.filter(Boolean).join("\n"),
+        dateReceived: rDates.filter(Boolean).join("\n"),
+        docType: gvizCellText(row[12]),
+        province: gvizCellText(row[13]),
+        recipientAddress: gvizCellText(row[14]),
+        transDateReceived: gvizCellIsoDate(row[15]),
+        transTimeReceived: gvizCellText(row[16]),
+        transReceivedBy: gvizCellText(row[17]),
+        receivedBy: gvizCellText(row[17]),
+        transDateReleased: gvizCellIsoDate(row[18]),
+        transReleaseDateTime: gvizCellText(row[19]),
+        numberOfMails: gvizCellText(row[20]) || String(names.length),
+        subject: gvizCellText(row[21]),
+        mailedBy: gvizCellText(row[22]),
+        amount: gvizCellText(row[23]),
+        status: gvizCellText(row[24]) || "Mailed / In Transit",
+        remarks: gvizCellText(row[25]),
+        attachmentFile: extractDrivePdfObject(gvizCellText(row[26]), `${mailNo || courier}.pdf`),
+        updatedAt: gvizCellText(row[27]),
+        createdAt: gvizCellText(row[27]),
+        recipients: [],
+      });
+    }
+  }
+  if (sawMailTab) {
+    baseDb.mailings = parsedMail;
+    hydratedAny = true;
+  }
+
+  if (hydratedAny) {
+    writeDbLocalOnly(baseDb);
+    lastSheetHydrateAt = Date.now();
+    return { ok: true, hydrated: true, source: "gviz" };
+  }
+  return { ok: false, reason: "No Google Sheet tabs could be read" };
+}
+
 async function hydrateDbFromSheet(force = false) {
   const gasUrl = getActiveAppsScriptUrl();
-  if (!gasUrl) return { ok: false, reason: "No Apps Script URL" };
   const now = Date.now();
   if (!force && fs.existsSync(DB_PATH) && now - lastSheetHydrateAt < 10000) {
     return { ok: true, cached: true };
   }
-  const res = await postToAppsScript(gasUrl, { action: "getFullDb" }, 20000);
-  if (res.synced && res.json && res.json.ok && res.json.db && typeof res.json.db === "object") {
-    writeDbLocalOnly(res.json.db);
-    lastSheetHydrateAt = Date.now();
-    return { ok: true, hydrated: true };
+  if (gasUrl) {
+    const res = await postToAppsScript(gasUrl, { action: "getFullDb" }, 10000);
+    if (res.synced && res.json && res.json.ok && res.json.db && typeof res.json.db === "object") {
+      writeDbLocalOnly(res.json.db);
+      lastSheetHydrateAt = Date.now();
+      return { ok: true, hydrated: true, source: "apps_script" };
+    }
   }
-  return { ok: false, reason: (res.json && res.json.error) || res.reason || "Could not load DB from Google Sheet" };
+  // Fallback: read directly from live Google Sheet tabs via Google Visualization API
+  const gvizRes = await hydrateDbFromGoogleSheetTabs();
+  if (gvizRes.ok) return gvizRes;
+  return { ok: false, reason: gvizRes.reason || "Could not load DB from Google Sheet" };
 }
 
 function writeDb(db) {
