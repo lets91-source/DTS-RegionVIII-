@@ -406,11 +406,13 @@ function inferApiLoadingMeta(url, method = "GET") {
   const m = String(method || "GET").toUpperCase();
   if (url.startsWith("/api/state")) return { title: "Loading Documents...", sub: "Syncing DAR RO VIII DTS workspace" };
   if (url.startsWith("/api/upload-pdf")) return { title: "Uploading PDF Attachment...", sub: "Saving file & syncing to Google Drive folder" };
+  if (url.startsWith("/api/incoming/bulk-delete")) return { title: "Deleting Selected Incoming Documents...", sub: "Updating records & Google Sheet" };
   if (url.startsWith("/api/incoming/send-email")) return { title: "Sending Reply / Action Email...", sub: "Emailing selected RO VIII / DARPO offices" };
   if (url.startsWith("/api/incoming")) {
     if (m === "DELETE") return { title: "Deleting Incoming Document...", sub: "Updating records & Google Sheet" };
     return { title: "Saving Incoming Document...", sub: "Computing tracking status & syncing to Google Sheet" };
   }
+  if (url.startsWith("/api/outgoing/bulk-delete")) return { title: "Deleting Selected Outgoing Documents...", sub: "Updating records & Google Sheet" };
   if (url.startsWith("/api/outgoing/send-email")) return { title: "Sending Furnished Copy Emails...", sub: "Emailing selected RO VIII / DARPO offices" };
   if (url.startsWith("/api/outgoing")) {
     if (m === "DELETE") return { title: "Deleting Outgoing Document...", sub: "Updating records & Google Sheet" };
@@ -468,6 +470,10 @@ function handleSignedOut() {
   authToken = "";
   currentUser = null;
   incProgressFilter = "ALL";
+  selectedIncKeys.clear();
+  selectedOutKeys.clear();
+  lastCheckedIncKey = "";
+  lastCheckedOutKey = "";
   localStorage.removeItem("dar_dts_token");
   document.getElementById("app-shell").classList.add("hidden");
   document.getElementById("auth-screen").classList.remove("hidden");
@@ -4379,8 +4385,169 @@ function renderPaginationBar(tbl, containerId, info, rerenderFn) {
   });
 }
 
+const selectedIncKeys = new Set();
+const selectedOutKeys = new Set();
+let lastCheckedIncKey = "";
+let lastCheckedOutKey = "";
+
+function pruneSelectedDocKeys() {
+  const validInc = new Set((state.incoming || []).map((d) => String(d.controlNo || "")));
+  Array.from(selectedIncKeys).forEach((k) => { if (!validInc.has(k)) selectedIncKeys.delete(k); });
+  const validOut = new Set((state.outgoing || []).map((d) => getOutgoingKey(d)));
+  Array.from(selectedOutKeys).forEach((k) => { if (!validOut.has(k)) selectedOutKeys.delete(k); });
+}
+
+function updateIncomingBulkBar(filtered = [], pageSlice = []) {
+  const isAdmin = currentUser && currentUser.role === "ADMIN";
+  const th = document.getElementById("inc-select-all-th");
+  const selectAllChk = document.getElementById("inc-select-all");
+  const bar = document.getElementById("inc-bulk-bar");
+  if (th) th.classList.toggle("hidden", !isAdmin);
+  if (!isAdmin) {
+    selectedIncKeys.clear();
+    if (bar) bar.classList.add("hidden");
+    return;
+  }
+  const pageKeys = pageSlice.map((d) => String(d.controlNo || "")).filter(Boolean);
+  const pageSelectedCount = pageKeys.filter((k) => selectedIncKeys.has(k)).length;
+  if (selectAllChk) {
+    selectAllChk.checked = pageKeys.length > 0 && pageSelectedCount === pageKeys.length;
+    selectAllChk.indeterminate = pageSelectedCount > 0 && pageSelectedCount < pageKeys.length;
+  }
+  const count = selectedIncKeys.size;
+  if (bar) bar.classList.toggle("hidden", count === 0);
+  const pill = document.getElementById("inc-bulk-count");
+  if (pill) pill.textContent = `${count} selected`;
+  const btnAll = document.getElementById("btn-inc-select-all-filtered");
+  if (btnAll) btnAll.textContent = `Select All Filtered (${filtered.length})`;
+  const btnDel = document.getElementById("btn-inc-bulk-delete");
+  if (btnDel) btnDel.textContent = `🗑️ Delete Selected (${count})`;
+}
+
+function updateOutgoingBulkBar(filtered = [], pageSlice = []) {
+  const isAdmin = currentUser && currentUser.role === "ADMIN";
+  const th = document.getElementById("out-select-all-th");
+  const selectAllChk = document.getElementById("out-select-all");
+  const bar = document.getElementById("out-bulk-bar");
+  if (th) th.classList.toggle("hidden", !isAdmin);
+  if (!isAdmin) {
+    selectedOutKeys.clear();
+    if (bar) bar.classList.add("hidden");
+    return;
+  }
+  const pageKeys = pageSlice.map((d) => getOutgoingKey(d)).filter(Boolean);
+  const pageSelectedCount = pageKeys.filter((k) => selectedOutKeys.has(k)).length;
+  if (selectAllChk) {
+    selectAllChk.checked = pageKeys.length > 0 && pageSelectedCount === pageKeys.length;
+    selectAllChk.indeterminate = pageSelectedCount > 0 && pageSelectedCount < pageKeys.length;
+  }
+  const count = selectedOutKeys.size;
+  if (bar) bar.classList.toggle("hidden", count === 0);
+  const pill = document.getElementById("out-bulk-count");
+  if (pill) pill.textContent = `${count} selected`;
+  const btnAll = document.getElementById("btn-out-select-all-filtered");
+  if (btnAll) btnAll.textContent = `Select All Filtered (${filtered.length})`;
+  const btnDel = document.getElementById("btn-out-bulk-delete");
+  if (btnDel) btnDel.textContent = `🗑️ Delete Selected (${count})`;
+}
+
+window.deleteIncomingRow = async function (controlNo) {
+  if (!currentUser || currentUser.role !== "ADMIN") {
+    return showToast("Only System Admin can delete Incoming documents.", true);
+  }
+  const doc = (state.incoming || []).find((d) => d.controlNo === controlNo);
+  const label = doc ? `${doc.controlNo} — ${doc.subject || ""}` : controlNo;
+  if (!confirm(`Permanently delete Incoming document?\n\n${label}\n\nThis will also remove it from the linked Google Sheet.`)) return;
+  try {
+    const res = await apiFetch(`/api/incoming/${encodeURIComponent(controlNo)}`, { method: "DELETE" });
+    const data = await safeParseJsonResponse(res);
+    if (!res.ok || !data.ok) throw new Error(data.error || "Delete failed");
+    selectedIncKeys.delete(controlNo);
+    await loadState();
+    showToast(`Deleted Incoming document ${controlNo}.`);
+  } catch (err) {
+    showToast(err.message || "Failed to delete Incoming document", true);
+  }
+};
+
+window.deleteOutgoingRow = async function (key) {
+  if (!currentUser || currentUser.role !== "ADMIN") {
+    return showToast("Only System Admin can delete Outgoing documents.", true);
+  }
+  const doc = (state.outgoing || []).find((d) => getOutgoingKey(d) === key || d.recNo === key || d.userDocNo === key);
+  const code = doc ? (doc.recNo || doc.userDocNo || key) : key;
+  const label = doc ? `${code} — ${doc.subject || ""}` : key;
+  if (!confirm(`Permanently delete Outgoing document?\n\n${label}\n\nThis will also remove it from the linked Google Sheet.`)) return;
+  try {
+    const res = await apiFetch(`/api/outgoing/${encodeURIComponent(key)}`, { method: "DELETE" });
+    const data = await safeParseJsonResponse(res);
+    if (!res.ok || !data.ok) throw new Error(data.error || "Delete failed");
+    selectedOutKeys.delete(key);
+    await loadState();
+    showToast(`Deleted Outgoing document ${code}.`);
+  } catch (err) {
+    showToast(err.message || "Failed to delete Outgoing document", true);
+  }
+};
+
+async function bulkDeleteSelectedIncoming() {
+  if (!currentUser || currentUser.role !== "ADMIN") {
+    return showToast("Only System Admin can delete Incoming documents.", true);
+  }
+  const list = Array.from(selectedIncKeys);
+  if (!list.length) return;
+  const preview = list.slice(0, 6).join(", ") + (list.length > 6 ? `, +${list.length - 6} more` : "");
+  if (!confirm(`Permanently delete ${list.length} selected Incoming document${list.length > 1 ? "s" : ""}?\n\n${preview}\n\nThis will also remove them from the linked Google Sheet.`)) return;
+  try {
+    const res = await apiFetch("/api/incoming/bulk-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ controlNos: list }),
+    });
+    const data = await safeParseJsonResponse(res);
+    if (!res.ok || !data.ok) throw new Error(data.error || "Bulk delete failed");
+    selectedIncKeys.clear();
+    lastCheckedIncKey = "";
+    await loadState();
+    showToast(`Deleted ${data.deleted || list.length} Incoming document(s).`);
+  } catch (err) {
+    showToast(err.message || "Bulk delete failed", true);
+  }
+}
+
+async function bulkDeleteSelectedOutgoing() {
+  if (!currentUser || currentUser.role !== "ADMIN") {
+    return showToast("Only System Admin can delete Outgoing documents.", true);
+  }
+  const list = Array.from(selectedOutKeys);
+  if (!list.length) return;
+  const labels = list.slice(0, 6).map((k) => {
+    const d = (state.outgoing || []).find((x) => getOutgoingKey(x) === k);
+    return d ? (d.recNo || d.userDocNo || k) : k;
+  });
+  const preview = labels.join(", ") + (list.length > 6 ? `, +${list.length - 6} more` : "");
+  if (!confirm(`Permanently delete ${list.length} selected Outgoing document${list.length > 1 ? "s" : ""}?\n\n${preview}\n\nThis will also remove them from the linked Google Sheet.`)) return;
+  try {
+    const res = await apiFetch("/api/outgoing/bulk-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: list }),
+    });
+    const data = await safeParseJsonResponse(res);
+    if (!res.ok || !data.ok) throw new Error(data.error || "Bulk delete failed");
+    selectedOutKeys.clear();
+    lastCheckedOutKey = "";
+    await loadState();
+    showToast(`Deleted ${data.deleted || list.length} Outgoing document(s).`);
+  } catch (err) {
+    showToast(err.message || "Bulk delete failed", true);
+  }
+}
+
 function renderIncomingTable() {
+  pruneSelectedDocKeys();
   renderIncomingSummaryCards();
+  const isAdmin = currentUser && currentUser.role === "ADMIN";
   const filtered = getFilteredIncoming();
   const pageInfo = paginateRows("inc", filtered);
 
@@ -4393,7 +4560,8 @@ function renderIncomingTable() {
         : fYear !== "ALL"
         ? `No incoming documents found for Year <strong>${esc(fYear)}</strong>.`
         : "No incoming documents match your current filters.";
-    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:28px;color:#5a6a62;">${emptyMsg}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${isAdmin ? 10 : 9}" style="text-align:center;padding:28px;color:#5a6a62;">${emptyMsg}</td></tr>`;
+    updateIncomingBulkBar(filtered, []);
     renderPaginationBar("inc", "inc-pagination", pageInfo, renderIncomingTable);
     return;
   }
@@ -4406,8 +4574,16 @@ function renderIncomingTable() {
       const actLabel = getActionBtnLabel(d);
       const cat = d.docCategory || (String(d.controlNo || "").toUpperCase().startsWith("I-") ? "Internal" : "External");
       const catBadge = cat === "Internal" ? `<span class="cat-tag int">INT</span>` : `<span class="cat-tag ext">EXT</span>`;
+      const isChecked = isAdmin && selectedIncKeys.has(String(d.controlNo || ""));
+      const selectCell = isAdmin
+        ? `<td class="admin-select-col"><input type="checkbox" class="row-select-chk" data-inc-select="${esc(d.controlNo)}" ${isChecked ? "checked" : ""} aria-label="Select ${esc(d.controlNo)}" /></td>`
+        : "";
+      const delBtn = isAdmin
+        ? `<button class="btn btn-sm btn-danger" onclick="deleteIncomingRow('${esc(d.controlNo)}')" title="Admin: Delete Incoming Document">🗑️</button>`
+        : "";
       return `
-        <tr>
+        <tr class="${isChecked ? "row-selected" : ""}">
+          ${selectCell}
           <td><span class="code-pill">${esc(d.controlNo)}</span>${catBadge}<div class="sub-line">Ref: ${esc(d.refNo || "NONE")}</div></td>
           <td>${esc(formatDateShort(d.dateReceived))}<div class="sub-line">${esc(d.timeReceived || "")} • ${esc(d.receivedBy || "")}</div></td>
           <td><strong>${esc(d.senderName)}</strong><div class="sub-line">${esc(d.senderOffice)}</div></td>
@@ -4420,11 +4596,39 @@ function renderIncomingTable() {
             <button class="btn btn-sm btn-outline" onclick="openTrack('${esc(d.controlNo)}')">Track</button>
             <button class="btn btn-sm btn-outline" onclick="openEditIncoming('${esc(d.controlNo)}')">${esc(actLabel)}</button>
             <button class="btn btn-sm btn-primary" onclick="openPrintIncoming('${esc(d.controlNo)}')">🖨️ Slip</button>
+            ${delBtn}
           </td>
         </tr>`;
     })
     .join("");
 
+  if (isAdmin) {
+    const pageKeys = pageInfo.slice.map((d) => String(d.controlNo || ""));
+    tbody.querySelectorAll("input[data-inc-select]").forEach((chk) => {
+      chk.addEventListener("click", (e) => {
+        const key = chk.getAttribute("data-inc-select");
+        const checked = chk.checked;
+        if (e.shiftKey && lastCheckedIncKey && pageKeys.includes(lastCheckedIncKey) && pageKeys.includes(key)) {
+          const i1 = pageKeys.indexOf(lastCheckedIncKey);
+          const i2 = pageKeys.indexOf(key);
+          const [start, end] = i1 < i2 ? [i1, i2] : [i2, i1];
+          for (let i = start; i <= end; i++) {
+            if (checked) selectedIncKeys.add(pageKeys[i]);
+            else selectedIncKeys.delete(pageKeys[i]);
+          }
+          renderIncomingTable();
+          return;
+        }
+        if (checked) selectedIncKeys.add(key);
+        else selectedIncKeys.delete(key);
+        lastCheckedIncKey = key;
+        chk.closest("tr")?.classList.toggle("row-selected", checked);
+        updateIncomingBulkBar(filtered, pageInfo.slice);
+      });
+    });
+  }
+
+  updateIncomingBulkBar(filtered, pageInfo.slice);
   renderPaginationBar("inc", "inc-pagination", pageInfo, renderIncomingTable);
 }
 
@@ -4456,8 +4660,10 @@ function renderOutgoingNoCell(d) {
 }
 
 function renderOutgoingTable() {
+  pruneSelectedDocKeys();
   const filtered = getFilteredOutgoing();
   const pageInfo = paginateRows("out", filtered);
+  const isAdmin = currentUser && currentUser.role === "ADMIN";
   const isRecordsOrAdmin = currentUser && (currentUser.role === "RECORDS" || currentUser.role === "ADMIN");
 
   const tbody = document.getElementById("outgoing-tbody");
@@ -4469,7 +4675,8 @@ function renderOutgoingTable() {
         : fYear !== "ALL"
         ? `No outgoing documents found for Year <strong>${esc(fYear)}</strong>.`
         : "No outgoing documents match your current filters.";
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:28px;color:#5a6a62;">${emptyMsg}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${isAdmin ? 9 : 8}" style="text-align:center;padding:28px;color:#5a6a62;">${emptyMsg}</td></tr>`;
+    updateOutgoingBulkBar(filtered, []);
     renderPaginationBar("out", "out-pagination", pageInfo, renderOutgoingTable);
     return;
   }
@@ -4486,8 +4693,16 @@ function renderOutgoingTable() {
       const cleanAtt = d.attachments && !/\.pdf$/i.test(String(d.attachments).trim()) && String(d.attachments).trim().toUpperCase() !== "NONE"
         ? ` • Att: ${esc(String(d.attachments).length > 48 ? String(d.attachments).slice(0, 45) + "…" : d.attachments)}`
         : "";
+      const isChecked = isAdmin && selectedOutKeys.has(key);
+      const selectCell = isAdmin
+        ? `<td class="admin-select-col"><input type="checkbox" class="row-select-chk" data-out-select="${esc(key)}" ${isChecked ? "checked" : ""} aria-label="Select ${esc(trackKey)}" /></td>`
+        : "";
+      const delBtn = isAdmin
+        ? `<button class="btn btn-sm btn-danger" onclick="deleteOutgoingRow('${esc(key)}')" title="Admin: Delete Outgoing Document">🗑️</button>`
+        : "";
       return `
-      <tr>
+      <tr class="${isChecked ? "row-selected" : ""}">
+        ${selectCell}
         <td>${renderOutgoingNoCell(d)}</td>
         <td>${esc(formatDateShort(d.dateOriginated))}<div class="sub-line">By: ${esc(d.preparedBy || "—")}</div></td>
         <td><span class="div-tag">${esc(d.originatingDivision)}</span></td>
@@ -4499,11 +4714,39 @@ function renderOutgoingTable() {
           <button class="btn btn-sm btn-outline" onclick="openTrack('${esc(trackKey)}')">Track</button>
           <button class="btn btn-sm ${isRecordsOrAdmin && !d.recNo ? "btn-primary" : "btn-outline"}" onclick="openEditOutgoing('${esc(key)}')">${esc(editLabel)}</button>
           <button class="btn btn-sm btn-blue" onclick="openPrintOutgoing('${esc(key)}')">🖨️ Slip</button>
+          ${delBtn}
         </td>
       </tr>`;
     })
     .join("");
 
+  if (isAdmin) {
+    const pageKeys = pageInfo.slice.map((d) => getOutgoingKey(d));
+    tbody.querySelectorAll("input[data-out-select]").forEach((chk) => {
+      chk.addEventListener("click", (e) => {
+        const key = chk.getAttribute("data-out-select");
+        const checked = chk.checked;
+        if (e.shiftKey && lastCheckedOutKey && pageKeys.includes(lastCheckedOutKey) && pageKeys.includes(key)) {
+          const i1 = pageKeys.indexOf(lastCheckedOutKey);
+          const i2 = pageKeys.indexOf(key);
+          const [start, end] = i1 < i2 ? [i1, i2] : [i2, i1];
+          for (let i = start; i <= end; i++) {
+            if (checked) selectedOutKeys.add(pageKeys[i]);
+            else selectedOutKeys.delete(pageKeys[i]);
+          }
+          renderOutgoingTable();
+          return;
+        }
+        if (checked) selectedOutKeys.add(key);
+        else selectedOutKeys.delete(key);
+        lastCheckedOutKey = key;
+        chk.closest("tr")?.classList.toggle("row-selected", checked);
+        updateOutgoingBulkBar(filtered, pageInfo.slice);
+      });
+    });
+  }
+
+  updateOutgoingBulkBar(filtered, pageInfo.slice);
   renderPaginationBar("out", "out-pagination", pageInfo, renderOutgoingTable);
 }
 
@@ -7460,6 +7703,61 @@ document.addEventListener("DOMContentLoaded", async () => {
     closeHeaderPopover();
     renderOutgoingTable();
   });
+
+  // Admin Multi-Select & Bulk Delete (Incoming & Outgoing)
+  const incSelAll = document.getElementById("inc-select-all");
+  if (incSelAll) {
+    incSelAll.addEventListener("change", () => {
+      if (!currentUser || currentUser.role !== "ADMIN") return;
+      const filtered = getFilteredIncoming();
+      const pageInfo = paginateRows("inc", filtered);
+      pageInfo.slice.forEach((d) => {
+        const k = String(d.controlNo || "");
+        if (!k) return;
+        if (incSelAll.checked) selectedIncKeys.add(k);
+        else selectedIncKeys.delete(k);
+      });
+      renderIncomingTable();
+    });
+  }
+  document.getElementById("btn-inc-select-all-filtered")?.addEventListener("click", () => {
+    if (!currentUser || currentUser.role !== "ADMIN") return;
+    getFilteredIncoming().forEach((d) => { if (d.controlNo) selectedIncKeys.add(String(d.controlNo)); });
+    renderIncomingTable();
+  });
+  document.getElementById("btn-inc-clear-sel")?.addEventListener("click", () => {
+    selectedIncKeys.clear();
+    lastCheckedIncKey = "";
+    renderIncomingTable();
+  });
+  document.getElementById("btn-inc-bulk-delete")?.addEventListener("click", bulkDeleteSelectedIncoming);
+
+  const outSelAll = document.getElementById("out-select-all");
+  if (outSelAll) {
+    outSelAll.addEventListener("change", () => {
+      if (!currentUser || currentUser.role !== "ADMIN") return;
+      const filtered = getFilteredOutgoing();
+      const pageInfo = paginateRows("out", filtered);
+      pageInfo.slice.forEach((d) => {
+        const k = getOutgoingKey(d);
+        if (!k) return;
+        if (outSelAll.checked) selectedOutKeys.add(k);
+        else selectedOutKeys.delete(k);
+      });
+      renderOutgoingTable();
+    });
+  }
+  document.getElementById("btn-out-select-all-filtered")?.addEventListener("click", () => {
+    if (!currentUser || currentUser.role !== "ADMIN") return;
+    getFilteredOutgoing().forEach((d) => { const k = getOutgoingKey(d); if (k) selectedOutKeys.add(k); });
+    renderOutgoingTable();
+  });
+  document.getElementById("btn-out-clear-sel")?.addEventListener("click", () => {
+    selectedOutKeys.clear();
+    lastCheckedOutKey = "";
+    renderOutgoingTable();
+  });
+  document.getElementById("btn-out-bulk-delete")?.addEventListener("click", bulkDeleteSelectedOutgoing);
 
   // Global & View Trackers
   document.getElementById("global-track-btn").addEventListener("click", () => {

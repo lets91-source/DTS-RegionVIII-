@@ -511,10 +511,24 @@
                 <button class="btn btn-sm btn-primary" id="btn-add-inc-2">+ Encode Incoming (Box A)</button>
               </div>
             </div>
+            <div class="bulk-action-bar hidden" id="inc-bulk-bar">
+              <div class="bulk-action-info">
+                <span class="bulk-count-pill" id="inc-bulk-count">0 selected</span>
+                <span class="muted-text" style="font-size:12px;">Admin Bulk Actions — Hold <strong>Shift</strong> while clicking to select a range</span>
+              </div>
+              <div class="bulk-action-btns">
+                <button type="button" class="btn btn-sm btn-outline" id="btn-inc-select-all-filtered">Select All Filtered</button>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-inc-clear-sel">Clear Selection</button>
+                <button type="button" class="btn btn-sm btn-danger-solid" id="btn-inc-bulk-delete">🗑️ Delete Selected</button>
+              </div>
+            </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
+                    <th class="admin-select-col hidden" id="inc-select-all-th" style="width:38px;text-align:center;">
+                      <input type="checkbox" id="inc-select-all" class="row-select-chk" title="Select all rows on this page" />
+                    </th>
                     <th><div class="th-filter-wrap"><span>DTS Control No.</span><button type="button" class="th-drop-btn" data-hdr-filter="inc" data-col="controlNo" title="Sort &amp; Filter DTS Control No.">▾</button></div></th>
                     <th><div class="th-filter-wrap"><span>Date / Time Recv.</span><button type="button" class="th-drop-btn" data-hdr-filter="inc" data-col="dateRecv" title="Sort &amp; Filter Date Received">▾</button></div></th>
                     <th><div class="th-filter-wrap"><span>Sender &amp; Office</span><button type="button" class="th-drop-btn" data-hdr-filter="inc" data-col="sender" title="Sort &amp; Filter Sender &amp; Office">▾</button></div></th>
@@ -549,10 +563,24 @@
                 <button class="btn btn-sm btn-blue" id="btn-add-out-2">+ Encode Outgoing</button>
               </div>
             </div>
+            <div class="bulk-action-bar hidden" id="out-bulk-bar">
+              <div class="bulk-action-info">
+                <span class="bulk-count-pill" id="out-bulk-count">0 selected</span>
+                <span class="muted-text" style="font-size:12px;">Admin Bulk Actions — Hold <strong>Shift</strong> while clicking to select a range</span>
+              </div>
+              <div class="bulk-action-btns">
+                <button type="button" class="btn btn-sm btn-outline" id="btn-out-select-all-filtered">Select All Filtered</button>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-out-clear-sel">Clear Selection</button>
+                <button type="button" class="btn btn-sm btn-danger-solid" id="btn-out-bulk-delete">🗑️ Delete Selected</button>
+              </div>
+            </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
+                    <th class="admin-select-col hidden" id="out-select-all-th" style="width:38px;text-align:center;">
+                      <input type="checkbox" id="out-select-all" class="row-select-chk" title="Select all rows on this page" />
+                    </th>
                     <th><div class="th-filter-wrap"><span>User No. / DAR8 Rec. No.</span><button type="button" class="th-drop-btn" data-hdr-filter="out" data-col="recNo" title="Sort &amp; Filter Outgoing No.">▾</button></div></th>
                     <th><div class="th-filter-wrap"><span>Date Originated</span><button type="button" class="th-drop-btn" data-hdr-filter="out" data-col="dateOrig" title="Sort &amp; Filter Date Originated">▾</button></div></th>
                     <th><div class="th-filter-wrap"><span>Originating Unit</span><button type="button" class="th-drop-btn" data-hdr-filter="out" data-col="division" title="Sort &amp; Filter Originating Unit">▾</button></div></th>

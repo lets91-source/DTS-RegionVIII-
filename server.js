@@ -3230,10 +3230,41 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 200, { ok: true, record: existing, sync, emailDispatch });
     }
 
-    // DELETE incoming (Records or Admin only)
+    // POST /api/incoming/bulk-delete (Admin ONLY — delete multiple selected incoming rows at once)
+    if (method === "POST" && pathname === "/api/incoming/bulk-delete") {
+      if (user.role !== "ADMIN") {
+        return sendJson(res, 403, { error: "Only System Admin can delete incoming documents." });
+      }
+      const body = await parseBody(req);
+      const rawList = Array.isArray(body.controlNos) ? body.controlNos : [];
+      const targets = [...new Set(rawList.map((c) => String(c || "").trim()).filter(Boolean))];
+      if (!targets.length) {
+        return sendJson(res, 400, { error: "Please select at least one Incoming document to delete." });
+      }
+      const targetSet = new Set(targets);
+      const before = db.incoming.length;
+      db.incoming = db.incoming.filter((r) => !targetSet.has(String(r.controlNo || "").trim()));
+      const deletedCount = before - db.incoming.length;
+      writeDb(db);
+      let sync = { synced: false };
+      if (db.meta.appsScriptUrl && targets.length) {
+        const batchRes = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncomingBatch", controlNos: targets }, 25000);
+        if (batchRes.synced && batchRes.json && batchRes.json.ok) {
+          sync = batchRes;
+        } else {
+          for (const cn of targets) {
+            await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncoming", controlNo: cn }, 10000);
+          }
+          sync = { synced: true };
+        }
+      }
+      return sendJson(res, 200, { ok: true, deleted: deletedCount, sync });
+    }
+
+    // DELETE incoming (Admin ONLY)
     if (method === "DELETE" && pathname.startsWith("/api/incoming/")) {
-      if (user.role !== "RECORDS" && user.role !== "ADMIN") {
-        return sendJson(res, 403, { error: "Only Records Section or Admin can delete incoming documents." });
+      if (user.role !== "ADMIN") {
+        return sendJson(res, 403, { error: "Only System Admin can delete incoming documents." });
       }
       const id = decodeURIComponent(pathname.slice("/api/incoming/".length));
       const before = db.incoming.length;
@@ -3391,18 +3422,52 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 200, { ok: true, record: merged, sync, emailDispatch });
     }
 
-    // DELETE outgoing
+    // POST /api/outgoing/bulk-delete (Admin ONLY — delete multiple selected outgoing rows at once)
+    if (method === "POST" && pathname === "/api/outgoing/bulk-delete") {
+      if (user.role !== "ADMIN") {
+        return sendJson(res, 403, { error: "Only System Admin can delete outgoing documents." });
+      }
+      const body = await parseBody(req);
+      const rawList = Array.isArray(body.ids) ? body.ids : [];
+      const keys = [...new Set(rawList.map((k) => String(k || "").trim()).filter(Boolean))];
+      if (!keys.length) {
+        return sendJson(res, 400, { error: "Please select at least one Outgoing document to delete." });
+      }
+      const keySet = new Set(keys);
+      const matched = db.outgoing.filter((r) => keySet.has(String(r.id || "")) || (r.recNo && keySet.has(String(r.recNo))) || (r.userDocNo && keySet.has(String(r.userDocNo))));
+      const sheetKeys = [...new Set(matched.map((r) => String(r.recNo || r.userDocNo || "").trim()).filter(Boolean))];
+      const before = db.outgoing.length;
+      db.outgoing = db.outgoing.filter((r) => !keySet.has(String(r.id || "")) && !(r.recNo && keySet.has(String(r.recNo))) && !(r.userDocNo && keySet.has(String(r.userDocNo))));
+      const deletedCount = before - db.outgoing.length;
+      writeDb(db);
+      let sync = { synced: false };
+      if (db.meta.appsScriptUrl && sheetKeys.length) {
+        const batchRes = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoingBatch", recNos: sheetKeys }, 25000);
+        if (batchRes.synced && batchRes.json && batchRes.json.ok) {
+          sync = batchRes;
+        } else {
+          for (const rk of sheetKeys) {
+            await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoing", recNo: rk }, 10000);
+          }
+          sync = { synced: true };
+        }
+      }
+      return sendJson(res, 200, { ok: true, deleted: deletedCount, sync });
+    }
+
+    // DELETE outgoing (Admin ONLY)
     if (method === "DELETE" && pathname.startsWith("/api/outgoing/")) {
-      if (user.role !== "RECORDS" && user.role !== "ADMIN") {
-        return sendJson(res, 403, { error: "Only Records Section or Admin can delete outgoing documents." });
+      if (user.role !== "ADMIN") {
+        return sendJson(res, 403, { error: "Only System Admin can delete outgoing documents." });
       }
       const id = decodeURIComponent(pathname.slice("/api/outgoing/".length));
       const target = db.outgoing.find((r) => r.id === id || r.recNo === id || r.userDocNo === id);
       const before = db.outgoing.length;
       db.outgoing = db.outgoing.filter((r) => r.id !== id && r.recNo !== id && r.userDocNo !== id);
       writeDb(db);
-      const sync = target && target.recNo
-        ? await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoing", recNo: target.recNo })
+      const sheetKey = target && (target.recNo || target.userDocNo);
+      const sync = sheetKey
+        ? await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoing", recNo: sheetKey })
         : { synced: false };
       return sendJson(res, 200, { ok: true, deleted: before - db.outgoing.length, sync });
     }

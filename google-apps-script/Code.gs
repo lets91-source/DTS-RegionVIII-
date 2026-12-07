@@ -106,10 +106,15 @@ function doGet() {
 }
 
 function authorizeAllPermissions() {
-  getBook_().getName();
-  DriveApp.getFolderById(DRIVE_FOLDER_ID).getName();
+  const ssName = getBook_().getName();
+  const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const fName = folder.getName();
+  // Verify actual WRITE permission inside the Drive PDF folder
+  const testBlob = Utilities.newBlob("%PDF-1.4\n%%EOF", "application/pdf", "_dts_auth_check.pdf");
+  const testFile = folder.createFile(testBlob);
+  testFile.setTrashed(true);
   MailApp.getRemainingDailyQuota();
-  return "Authorized Spreadsheet, Drive, and MailApp (" + (Session.getActiveUser().getEmail() || OFFICIAL_SENDER_EMAIL) + ")!";
+  return "Authorized Sheet (" + ssName + "), Drive Write (" + fName + "), and MailApp (" + (Session.getEffectiveUser().getEmail() || OFFICIAL_SENDER_EMAIL) + ")!";
 }
 
 // ----------------- Backwards-Compatible External Webhook (doPost) -----------------
@@ -136,7 +141,15 @@ function doPost(e) {
     else if (body.action === "upsertIncoming") result = writeIncomingRowDirect_(body.record);
     else if (body.action === "upsertOutgoing") result = writeOutgoingRowDirect_(body.record);
     else if (body.action === "deleteIncoming") result = deleteIncomingRowDirect_(body.controlNo);
+    else if (body.action === "deleteIncomingBatch") {
+      (Array.isArray(body.controlNos) ? body.controlNos : []).forEach(function (cn) { deleteIncomingRowDirect_(cn); });
+      result = { ok: true };
+    }
     else if (body.action === "deleteOutgoing") result = deleteOutgoingRowDirect_(body.recNo);
+    else if (body.action === "deleteOutgoingBatch") {
+      (Array.isArray(body.recNos) ? body.recNos : []).forEach(function (rn) { deleteOutgoingRowDirect_(rn); });
+      result = { ok: true };
+    }
     else if (body.action === "syncIssuanceTab" || body.action === "upsertIssuance" || body.action === "deleteIssuance") result = syncIssuanceTabDirect_(body);
     else if (body.action === "renameIssuanceTab") result = renameIssuanceTabDirect_(body);
     else if (body.action === "syncMailingTab") result = syncMailingTabDirect_(body);
@@ -780,23 +793,49 @@ function savePdfToDriveFolder_(body, uploaderName) {
     return { ok: false, error: "Valid PDF file required." };
   }
   const targetFolderId = String(body.folderId || DRIVE_FOLDER_ID).trim();
+  const effEmail = Session.getEffectiveUser().getEmail() || "unknown";
   let rootFolder;
   try {
     rootFolder = DriveApp.getFolderById(targetFolderId);
   } catch (err) {
-    const folders = DriveApp.getFoldersByName("DAR RO VIII DTS Attachments");
-    rootFolder = folders.hasNext() ? folders.next() : DriveApp.createFolder("DAR RO VIII DTS Attachments");
+    try {
+      const folders = DriveApp.getFoldersByName("DAR RO VIII DTS Attachments");
+      rootFolder = folders.hasNext() ? folders.next() : DriveApp.createFolder("DAR RO VIII DTS Attachments");
+    } catch (err2) {
+      return { ok: false, error: "[Step: open root folder as " + effEmail + "] " + err2.message };
+    }
   }
   const segments = resolvePdfFolderSegments_(body);
   let targetFolder = rootFolder;
-  for (let i = 0; i < segments.length; i++) {
-    targetFolder = getOrCreateDriveSubfolder_(targetFolder, segments[i]);
+  try {
+    for (let i = 0; i < segments.length; i++) {
+      targetFolder = getOrCreateDriveSubfolder_(targetFolder, segments[i]);
+    }
+  } catch (errSub) {
+    // Fallback to root folder directly if subfolder creation fails
+    try {
+      const fb = DriveApp.getFoldersByName("DAR RO VIII DTS Attachments");
+      let fbRoot = fb.hasNext() ? fb.next() : DriveApp.createFolder("DAR RO VIII DTS Attachments");
+      for (let j = 0; j < segments.length; j++) {
+        fbRoot = getOrCreateDriveSubfolder_(fbRoot, segments[j]);
+      }
+      targetFolder = fbRoot;
+    } catch (errFb) {
+      return { ok: false, error: "[Step: create subfolder as " + effEmail + "] " + errSub.message };
+    }
   }
   const bytes = Utilities.base64Decode(base64Raw);
   const fileName = (body.controlNo ? body.controlNo + "_" : "") + origName;
   const blob = Utilities.newBlob(bytes, "application/pdf", fileName);
-  const file = targetFolder.createFile(blob);
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  let file;
+  try {
+    file = targetFolder.createFile(blob);
+  } catch (errCreate) {
+    return { ok: false, error: "[Step: create file as " + effEmail + "] " + errCreate.message };
+  }
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (_) {}
   const url = file.getUrl();
   const folderPath = segments.join(" / ");
   return {
@@ -1412,8 +1451,20 @@ function gasApiDispatch(req) {
       return { ok: true, record: existing };
     }
 
+    if (method === "POST" && pathname === "/api/incoming/bulk-delete") {
+      if (user.role !== "ADMIN") return { ok: false, statusCode: 403, error: "Only System Admin can delete incoming documents." };
+      const list = Array.isArray(body.controlNos) ? body.controlNos.map(function (c) { return String(c || "").trim(); }).filter(Boolean) : [];
+      const set = {};
+      list.forEach(function (c) { set[c] = true; });
+      const before = db.incoming.length;
+      db.incoming = db.incoming.filter(function (d) { return !set[String(d.controlNo || "").trim()]; });
+      writeDb_(db);
+      list.forEach(function (cn) { deleteIncomingRowDirect_(cn); });
+      return { ok: true, deleted: before - db.incoming.length };
+    }
+
     if (method === "DELETE" && pathname.indexOf("/api/incoming/") === 0) {
-      if (user.role !== "ADMIN" && user.role !== "RECORDS") return { ok: false, statusCode: 403, error: "Only Admin or Records can delete incoming documents." };
+      if (user.role !== "ADMIN") return { ok: false, statusCode: 403, error: "Only System Admin can delete incoming documents." };
       const cn = decodeURIComponent(pathname.slice("/api/incoming/".length));
       db.incoming = db.incoming.filter(function (d) { return d.controlNo !== cn; });
       writeDb_(db);
@@ -1480,8 +1531,21 @@ function gasApiDispatch(req) {
       return { ok: true, record: merged };
     }
 
+    if (method === "POST" && pathname === "/api/outgoing/bulk-delete") {
+      if (user.role !== "ADMIN") return { ok: false, statusCode: 403, error: "Only System Admin can delete outgoing documents." };
+      const list = Array.isArray(body.ids) ? body.ids.map(function (k) { return String(k || "").trim(); }).filter(Boolean) : [];
+      const set = {};
+      list.forEach(function (k) { set[k] = true; });
+      const matched = db.outgoing.filter(function (r) { return set[r.id] || (r.recNo && set[r.recNo]) || (r.userDocNo && set[r.userDocNo]); });
+      const before = db.outgoing.length;
+      db.outgoing = db.outgoing.filter(function (r) { return !set[r.id] && !(r.recNo && set[r.recNo]) && !(r.userDocNo && set[r.userDocNo]); });
+      writeDb_(db);
+      matched.forEach(function (t) { deleteOutgoingRowDirect_(t.recNo || t.userDocNo); });
+      return { ok: true, deleted: before - db.outgoing.length };
+    }
+
     if (method === "DELETE" && pathname.indexOf("/api/outgoing/") === 0) {
-      if (user.role !== "ADMIN" && user.role !== "RECORDS") return { ok: false, statusCode: 403, error: "Only Admin or Records can delete outgoing documents." };
+      if (user.role !== "ADMIN") return { ok: false, statusCode: 403, error: "Only System Admin can delete outgoing documents." };
       const id = decodeURIComponent(pathname.slice("/api/outgoing/".length));
       const target = db.outgoing.find(function (r) { return r.id === id || r.recNo === id || r.userDocNo === id; });
       db.outgoing = db.outgoing.filter(function (r) { return r.id !== id && r.recNo !== id && r.userDocNo !== id; });

@@ -986,6 +986,39 @@ html, body {
 .btn-ghost:hover { background: var(--dar-green-soft); }
 .btn-danger { background: #fff; color: var(--red); border-color: #f5c2c7; }
 .btn-danger:hover { background: var(--red-soft); border-color: #ef9a9a; }
+.btn-danger-solid { background: #c62828; color: #fff; border-color: #b71c1c; font-weight: 700; }
+.btn-danger-solid:hover { background: #a71d1d; border-color: #8e1717; color: #fff; }
+
+/* Admin Multi-Select Checkboxes & Bulk Delete Bar */
+.admin-select-col { width: 38px; text-align: center !important; padding-left: 8px !important; padding-right: 8px !important; }
+.row-select-chk { width: 16px; height: 16px; cursor: pointer; accent-color: #0d3b1e; vertical-align: middle; }
+thead .row-select-chk { accent-color: #f5c542; }
+.data-table tbody tr.row-selected td { background: #fff4f4 !important; }
+.data-table tbody tr.row-selected td.actions-col { background: #fff4f4 !important; }
+.bulk-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: #fff5f5;
+  border-bottom: 1px solid #f5c2c7;
+  border-left: 4px solid #c62828;
+}
+.bulk-action-bar.hidden { display: none !important; }
+.bulk-action-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bulk-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #c62828;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.bulk-action-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
 .btn-lg { padding: 11px 20px; font-size: 14px; }
 
