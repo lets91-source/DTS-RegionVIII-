@@ -1909,7 +1909,7 @@ thead .row-select-chk { accent-color: #f5c542; }
         <div class="auth-error" id="login-error"></div>
         <label class="field">
           <span>Username</span>
-          <input type="text" name="username" class="input" required autocomplete="username" placeholder="Enter your username (e.g. records, rdsec, ard, lts)" />
+          <input type="text" name="username" class="input" required autocomplete="username" placeholder="Enter your username" />
         </label>
         <label class="field">
           <span>Password</span>
@@ -1919,21 +1919,6 @@ thead .row-select-chk { accent-color: #f5c542; }
           </div>
         </label>
         <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Sign In to DTS Portal</button>
-
-        <details class="demo-accounts-box">
-          <summary>Quick Demo Accounts (Click any role to auto-fill)</summary>
-          <div class="demo-grid">
-            <button type="button" class="demo-chip" data-demo="records" data-pass="darro8"><strong>Records</strong><span>Box A &amp; E</span></button>
-            <button type="button" class="demo-chip" data-demo="rdsec" data-pass="darro8"><strong>RD Secretary</strong><span>Box B</span></button>
-            <button type="button" class="demo-chip" data-demo="ard" data-pass="darro8"><strong>ARD Secretary</strong><span>Box C</span></button>
-            <button type="button" class="demo-chip" data-demo="sto" data-pass="darro8"><strong>STO Chief</strong><span>Box D (STO)</span></button>
-            <button type="button" class="demo-chip" data-demo="lts" data-pass="darro8"><strong>LTS Chief</strong><span>Box D (LTS)</span></button>
-            <button type="button" class="demo-chip" data-demo="legal" data-pass="darro8"><strong>Legal Chief</strong><span>Box D (LEGAL)</span></button>
-            <button type="button" class="demo-chip" data-demo="arbdsp" data-pass="darro8"><strong>ARBDSP Chief</strong><span>Box D (ARBDSP)</span></button>
-            <button type="button" class="demo-chip" data-demo="rarad" data-pass="darro8"><strong>RARAD / DARAB</strong><span>Box D (RARAD)</span></button>
-            <button type="button" class="demo-chip" data-demo="admin" data-pass="admin123"><strong>System Admin</strong><span>All Access</span></button>
-          </div>
-        </details>
       </form>
 
       <!-- OTP VERIFICATION FORM (Step 2 of Sign In) -->
@@ -1977,7 +1962,8 @@ thead .row-select-chk { accent-color: #f5c542; }
               <option value="RECORDS">Records Section — Box A (Incoming Encoding) &amp; Box E (Dispatch/Return)</option>
               <option value="RD_SECRETARY">RD's Secretary — Box B (RD Instructions &amp; Time Frame)</option>
               <option value="ARD_SECRETARY">ARD / ARD's Secretary — Box C (Assigns Division Chief)</option>
-              <option value="DIVISION_CHIEF">Division Chief / Section Head — Box D (Action Taken: STO, LTS, LEGAL, ARBDSP, RARAD, etc.)</option>
+              <option value="STO_SECTION">STO — Support to Operations (Chief, Accounting, Budget, Cashier, HRD, Supply, GSD, Procurement, Planning)</option>
+              <option value="DIVISION_CHIEF">Division Chief — Box D (LTS, ARBDSP, LEGAL, RARAD / DARAB)</option>
             </select>
           </label>
           <label class="field col-span-2" id="reg-division-wrap" style="display:none;">
@@ -4480,20 +4466,38 @@ async function initPublicRegistrationDivisions() {
   }
 }
 
+const STO_ACCOUNT_SECTIONS = [
+  { code: "STO", label: "STO — Support to Operations Division (STOD Chief)" },
+  { code: "STO - Accounting", label: "Accounting (STO - Accounting)" },
+  { code: "STO - Budget", label: "Budget (STO - Budget)" },
+  { code: "STO - Cashier", label: "Cashier (STO - Cashier)" },
+  { code: "STO - HRD", label: "HRD (STO - HRD)" },
+  { code: "STO - Supply", label: "Supply (STO - Supply)" },
+  { code: "STO - GSD", label: "GSD (STO - GSD)" },
+  { code: "STO - Procurement", label: "Procurement (STO - Procurement)" },
+  { code: "STO - Planning", label: "Planning (STO - Planning)" },
+];
+
 function updateRegisterDivisionOptions() {
   const role = document.getElementById("reg-role").value;
   const wrap = document.getElementById("reg-division-wrap");
   const sel = document.getElementById("reg-division");
   const lbl = document.getElementById("reg-division-label");
   const hint = document.getElementById("reg-role-hint");
-  hint.innerHTML = (ROLE_INFO[role] && ROLE_INFO[role].hint) || "";
 
-  if (role === "DIVISION_CHIEF") {
+  if (role === "STO_SECTION") {
+    hint.innerHTML = "<strong>Box D Access (Under STO):</strong> Displays documents routed to your STO office/section (Accounting, Budget, Cashier, HRD, Supply, GSD, Procurement, Planning) to record Action Taken and Date Acted.";
     wrap.style.display = "flex";
-    lbl.textContent = "Select Your Division / STO Section (Box D Ownership) *";
-    const opts = state.divisions.filter((d) => !["RD", "ARDO", "ARDA"].includes(d.code));
+    lbl.textContent = "Select Section Under STO (Box D Ownership) *";
+    sel.innerHTML = STO_ACCOUNT_SECTIONS.map((s) => `<option value="${esc(s.code)}">${esc(s.label)}</option>`).join("");
+  } else if (role === "DIVISION_CHIEF") {
+    hint.innerHTML = (ROLE_INFO.DIVISION_CHIEF && ROLE_INFO.DIVISION_CHIEF.hint) || "";
+    wrap.style.display = "flex";
+    lbl.textContent = "Select Your Division (Box D Ownership) *";
+    const opts = state.divisions.filter((d) => !["RD", "ARDO", "ARDA", "STO"].includes(d.code) && !String(d.code || "").startsWith("STO -"));
     sel.innerHTML = opts.map((d) => `<option value="${esc(d.code)}">${esc(d.code)} — ${esc(d.name)}</option>`).join("");
   } else if (role === "ARD_SECRETARY") {
+    hint.innerHTML = (ROLE_INFO.ARD_SECRETARY && ROLE_INFO.ARD_SECRETARY.hint) || "";
     wrap.style.display = "flex";
     lbl.textContent = "ARD Office *";
     sel.innerHTML = `
@@ -4501,6 +4505,7 @@ function updateRegisterDivisionOptions() {
       <option value="ARDA">ARDA — Asst. Regional Director for Administration</option>
     `;
   } else {
+    hint.innerHTML = (ROLE_INFO[role] && ROLE_INFO[role].hint) || "";
     wrap.style.display = "none";
     sel.innerHTML = "";
   }
@@ -10135,16 +10140,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  // Demo quick-fill buttons
-  document.querySelectorAll(".demo-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const f = document.getElementById("form-login");
-      f.elements.username.value = btn.getAttribute("data-demo");
-      f.elements.password.value = btn.getAttribute("data-pass");
-      f.requestSubmit();
-    });
-  });
-
   // Role dropdown change on Registration form
   document.getElementById("reg-role").addEventListener("change", updateRegisterDivisionOptions);
 
@@ -10240,6 +10235,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     okBox.classList.remove("show");
     const fd = new FormData(e.target);
     const payload = Object.fromEntries(fd.entries());
+    if (payload.role === "STO_SECTION") {
+      payload.role = "DIVISION_CHIEF";
+    }
     if (payload.password !== payload.confirmPassword) {
       return showAuthError("register-error", "Passwords do not match.");
     }

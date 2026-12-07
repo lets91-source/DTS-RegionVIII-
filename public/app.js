@@ -576,20 +576,38 @@ async function initPublicRegistrationDivisions() {
   }
 }
 
+const STO_ACCOUNT_SECTIONS = [
+  { code: "STO", label: "STO — Support to Operations Division (STOD Chief)" },
+  { code: "STO - Accounting", label: "Accounting (STO - Accounting)" },
+  { code: "STO - Budget", label: "Budget (STO - Budget)" },
+  { code: "STO - Cashier", label: "Cashier (STO - Cashier)" },
+  { code: "STO - HRD", label: "HRD (STO - HRD)" },
+  { code: "STO - Supply", label: "Supply (STO - Supply)" },
+  { code: "STO - GSD", label: "GSD (STO - GSD)" },
+  { code: "STO - Procurement", label: "Procurement (STO - Procurement)" },
+  { code: "STO - Planning", label: "Planning (STO - Planning)" },
+];
+
 function updateRegisterDivisionOptions() {
   const role = document.getElementById("reg-role").value;
   const wrap = document.getElementById("reg-division-wrap");
   const sel = document.getElementById("reg-division");
   const lbl = document.getElementById("reg-division-label");
   const hint = document.getElementById("reg-role-hint");
-  hint.innerHTML = (ROLE_INFO[role] && ROLE_INFO[role].hint) || "";
 
-  if (role === "DIVISION_CHIEF") {
+  if (role === "STO_SECTION") {
+    hint.innerHTML = "<strong>Box D Access (Under STO):</strong> Displays documents routed to your STO office/section (Accounting, Budget, Cashier, HRD, Supply, GSD, Procurement, Planning) to record Action Taken and Date Acted.";
     wrap.style.display = "flex";
-    lbl.textContent = "Select Your Division / STO Section (Box D Ownership) *";
-    const opts = state.divisions.filter((d) => !["RD", "ARDO", "ARDA"].includes(d.code));
+    lbl.textContent = "Select Section Under STO (Box D Ownership) *";
+    sel.innerHTML = STO_ACCOUNT_SECTIONS.map((s) => `<option value="${esc(s.code)}">${esc(s.label)}</option>`).join("");
+  } else if (role === "DIVISION_CHIEF") {
+    hint.innerHTML = (ROLE_INFO.DIVISION_CHIEF && ROLE_INFO.DIVISION_CHIEF.hint) || "";
+    wrap.style.display = "flex";
+    lbl.textContent = "Select Your Division (Box D Ownership) *";
+    const opts = state.divisions.filter((d) => !["RD", "ARDO", "ARDA", "STO"].includes(d.code) && !String(d.code || "").startsWith("STO -"));
     sel.innerHTML = opts.map((d) => `<option value="${esc(d.code)}">${esc(d.code)} — ${esc(d.name)}</option>`).join("");
   } else if (role === "ARD_SECRETARY") {
+    hint.innerHTML = (ROLE_INFO.ARD_SECRETARY && ROLE_INFO.ARD_SECRETARY.hint) || "";
     wrap.style.display = "flex";
     lbl.textContent = "ARD Office *";
     sel.innerHTML = `
@@ -597,6 +615,7 @@ function updateRegisterDivisionOptions() {
       <option value="ARDA">ARDA — Asst. Regional Director for Administration</option>
     `;
   } else {
+    hint.innerHTML = (ROLE_INFO[role] && ROLE_INFO[role].hint) || "";
     wrap.style.display = "none";
     sel.innerHTML = "";
   }
@@ -6231,16 +6250,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  // Demo quick-fill buttons
-  document.querySelectorAll(".demo-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const f = document.getElementById("form-login");
-      f.elements.username.value = btn.getAttribute("data-demo");
-      f.elements.password.value = btn.getAttribute("data-pass");
-      f.requestSubmit();
-    });
-  });
-
   // Role dropdown change on Registration form
   document.getElementById("reg-role").addEventListener("change", updateRegisterDivisionOptions);
 
@@ -6336,6 +6345,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     okBox.classList.remove("show");
     const fd = new FormData(e.target);
     const payload = Object.fromEntries(fd.entries());
+    if (payload.role === "STO_SECTION") {
+      payload.role = "DIVISION_CHIEF";
+    }
     if (payload.password !== payload.confirmPassword) {
       return showAuthError("register-error", "Passwords do not match.");
     }
