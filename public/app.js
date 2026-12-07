@@ -459,6 +459,25 @@ async function apiFetch(url, opts = {}) {
   }
 }
 
+async function safeParseJsonResponse(res) {
+  if (!res) return { ok: false, error: "No response received" };
+  if (typeof res.text === "function") {
+    const txt = await res.text();
+    try {
+      return JSON.parse(txt);
+    } catch (_) {
+      if (res.status === 413 || /request entity too large/i.test(txt)) {
+        return { ok: false, statusCode: 413, error: "File exceeds Vercel's 4.5 MB limit." };
+      }
+      return { ok: false, statusCode: res.status || 500, error: txt.slice(0, 180) || `HTTP ${res.status}` };
+    }
+  }
+  if (typeof res.json === "function") {
+    return res.json();
+  }
+  return { ok: false, error: "Invalid response" };
+}
+
 // ----------------- Auth Lifecycle -----------------
 function showAuthError(elId, msg) {
   const el = document.getElementById(elId);
@@ -6525,18 +6544,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       reader.onerror = () => reject(new Error("Failed to read PDF file."));
       reader.readAsDataURL(file);
     });
-  }
-
-  async function safeParseJsonResponse(res) {
-    const txt = await res.text();
-    try {
-      return JSON.parse(txt);
-    } catch (_) {
-      if (res.status === 413 || /request entity too large/i.test(txt)) {
-        return { ok: false, statusCode: 413, error: "File exceeds Vercel's 4.5 MB limit." };
-      }
-      return { ok: false, statusCode: res.status || 500, error: txt.slice(0, 180) || `HTTP ${res.status}` };
-    }
   }
 
   async function uploadPdfDirectlyToAppsScript(file, filename, controlNo, label, folderMeta = {}) {
