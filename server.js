@@ -14,7 +14,7 @@ const { URL } = require("url");
 const IS_VERCEL = !!process.env.VERCEL;
 const DEFAULT_APPS_SCRIPT_URL =
   process.env.APPS_SCRIPT_URL ||
-  "https://script.google.com/macros/s/AKfycbwxfLa-mnY35lISPmZerof8-KF32bppJXRw-bTuqroo_sp38USS5HcDifeICzWOgE42/exec";
+  "https://script.google.com/macros/s/AKfycbzXlsV5J9pio0amjvWu3mcv1_ZhQu8DtKFjl75PimKMYJbfnAMf6491vw6f2_A9ZXo/exec";
 const SESSION_SECRET =
   process.env.SESSION_SECRET ||
   "dar-ro8-dts-hmac-1aGcUZqjCA0GSfKoxVLdNG64Q6udj2AZniRRK79r9OZE";
@@ -370,7 +370,7 @@ function buildSeedDatabase() {
       spreadsheetUrl: "https://docs.google.com/spreadsheets/d/1aGcUZqjCA0GSfKoxVLdNG64Q6udj2AZniRRK79r9OZE/edit",
       driveFolderId: "1JJwNkttWowxao0UIhR7k_hKXWI1L_eQC",
       driveFolderUrl: "https://drive.google.com/drive/folders/1JJwNkttWowxao0UIhR7k_hKXWI1L_eQC?usp=sharing",
-      appsScriptUrl: "https://script.google.com/macros/s/AKfycbwxfLa-mnY35lISPmZerof8-KF32bppJXRw-bTuqroo_sp38USS5HcDifeICzWOgE42/exec",
+      appsScriptUrl: "https://script.google.com/macros/s/AKfycbzXlsV5J9pio0amjvWu3mcv1_ZhQu8DtKFjl75PimKMYJbfnAMf6491vw6f2_A9ZXo/exec",
       senderEmail: "darrec8@gmail.com",
       loginOtpEnabled: false,
       officeEmails: {},
