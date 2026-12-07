@@ -3041,6 +3041,15 @@ async function handleApi(req, res, urlObj) {
         driveNote = "Saved locally — connect Google Apps Script URL or google-credentials.json in Settings to auto-upload to Google Drive.";
       }
 
+      if (IS_VERCEL && !driveSynced) {
+        return sendJson(res, 502, {
+          ok: false,
+          error:
+            "Google Drive PDF upload is not yet authorized on your Apps Script Web App. " +
+            (driveNote || "Please authorize DriveApp in Apps Script and deploy a New Version."),
+        });
+      }
+
       return sendJson(res, 200, {
         ok: true,
         file: {
@@ -3048,7 +3057,7 @@ async function handleApi(req, res, urlObj) {
           storedName,
           folderPath,
           url: driveUrl || `/uploads/${encodedLocalPath}`,
-          localUrl: `/uploads/${encodedLocalPath}`,
+          localUrl: IS_VERCEL ? "" : `/uploads/${encodedLocalPath}`,
           driveUrl,
           driveFileId,
           driveFolderUrl,

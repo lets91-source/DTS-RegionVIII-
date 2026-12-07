@@ -106,13 +106,19 @@ function getAllFurnishedCopyOptions() {
 
 function getPdfEmbedUrl(file) {
   if (!file) return "";
-  if (file.localUrl) return file.localUrl;
-  if (file.driveFileId) return `https://drive.google.com/file/d/${encodeURIComponent(file.driveFileId)}/preview`;
-  if (file.url && file.url.includes("drive.google.com/file/d/")) {
-    const m = file.url.match(/\/file\/d\/([^/]+)/);
-    if (m) return `https://drive.google.com/file/d/${m[1]}/preview`;
+  const host = String(window.location.hostname || "").toLowerCase();
+  const isLocalHost = host === "localhost" || host === "127.0.0.1" || /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./.test(host);
+  const driveId =
+    file.driveFileId ||
+    ((file.driveUrl || file.url || "").match(/\/file\/d\/([^/?#]+)/) || [])[1] ||
+    "";
+  if (!isLocalHost && driveId) {
+    return `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/preview`;
   }
-  return file.url || "";
+  if (file.localUrl && isLocalHost) return file.localUrl;
+  if (driveId) return `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/preview`;
+  if (file.localUrl) return file.localUrl;
+  return file.driveUrl || file.url || "";
 }
 
 function formatFileSize(bytes) {
