@@ -505,6 +505,45 @@ function readDb_() {
     writeDb_(db);
   }
 
+  // Reconcile incoming & outgoing against visible Incoming_DTS / Outgoing_DTS tabs
+  // so rows manually deleted in Google Sheets stay deleted in _DTS_JSON_Store
+  const incSheet = ss.getSheetByName("Incoming_DTS");
+  if (incSheet && Array.isArray(db.incoming)) {
+    const liveIncIds = {};
+    if (incSheet.getLastRow() >= 4) {
+      incSheet.getRange(4, 1, incSheet.getLastRow() - 3, 1).getValues().forEach(function (r) {
+        const cn = String(r[0] || "").trim().toLowerCase();
+        if (cn) liveIncIds[cn] = true;
+      });
+    }
+    const filteredInc = db.incoming.filter(function (rec) {
+      return !!liveIncIds[String(rec.controlNo || "").trim().toLowerCase()];
+    });
+    if (filteredInc.length !== db.incoming.length) {
+      db.incoming = filteredInc;
+      writeDb_(db);
+    }
+  }
+  const outSheet = ss.getSheetByName("Outgoing_DTS");
+  if (outSheet && Array.isArray(db.outgoing)) {
+    const liveOutIds = {};
+    if (outSheet.getLastRow() >= 4) {
+      outSheet.getRange(4, 1, outSheet.getLastRow() - 3, 1).getValues().forEach(function (r) {
+        const k = String(r[0] || "").trim().toLowerCase();
+        if (k) liveOutIds[k] = true;
+      });
+    }
+    const filteredOut = db.outgoing.filter(function (rec) {
+      const k1 = String(rec.recNo || "").trim().toLowerCase();
+      const k2 = String(rec.userDocNo || "").trim().toLowerCase();
+      return (k1 && liveOutIds[k1]) || (k2 && liveOutIds[k2]);
+    });
+    if (filteredOut.length !== db.outgoing.length) {
+      db.outgoing = filteredOut;
+      writeDb_(db);
+    }
+  }
+
   // Ensure required fields always exist cleanly
   if (!db.meta) db.meta = {};
   if (!db.meta.driveFolderId) { db.meta.driveFolderId = DRIVE_FOLDER_ID; db.meta.driveFolderUrl = DRIVE_FOLDER_URL; }
@@ -588,12 +627,19 @@ function sanitizeUser_(u) {
   };
 }
 
+const SESSION_IDLE_SECONDS = 1800; // 30 minutes inactivity auto-logout
+
 function getSessionUser_(db, token) {
   if (!token) return null;
-  const uid = CacheService.getScriptCache().get("dts_sess_" + token);
+  const cache = CacheService.getScriptCache();
+  const uid = cache.get("dts_sess_" + token);
   if (!uid) return null;
   const user = (db.users || []).find(function (u) { return u.id === uid; });
-  return user && (user.approvalStatus || "APPROVED") === "APPROVED" ? user : null;
+  if (user && (user.approvalStatus || "APPROVED") === "APPROVED") {
+    cache.put("dts_sess_" + token, uid, SESSION_IDLE_SECONDS);
+    return user;
+  }
+  return null;
 }
 
 function computeIncomingAutoStatus_(rec) {
@@ -1212,7 +1258,7 @@ function gasApiDispatch(req) {
       }
 
       const newTok = Utilities.getUuid().replace(/-/g, "");
-      CacheService.getScriptCache().put("dts_sess_" + newTok, user.id, 21600);
+      CacheService.getScriptCache().put("dts_sess_" + newTok, user.id, SESSION_IDLE_SECONDS);
       return { ok: true, token: newTok, user: sanitizeUser_(user) };
     }
 
@@ -1225,7 +1271,7 @@ function gasApiDispatch(req) {
       const user = db.users.find(function (u) { return u.id === ch.userId; });
       if (!user) return { ok: false, statusCode: 404, error: "User not found." };
       const newTok = Utilities.getUuid().replace(/-/g, "");
-      CacheService.getScriptCache().put("dts_sess_" + newTok, user.id, 21600);
+      CacheService.getScriptCache().put("dts_sess_" + newTok, user.id, SESSION_IDLE_SECONDS);
       return { ok: true, token: newTok, user: sanitizeUser_(user) };
     }
 

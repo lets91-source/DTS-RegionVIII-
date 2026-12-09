@@ -4339,8 +4339,13 @@ async function apiFetch(url, opts = {}) {
   if (!silentLoading) showLoading(loadingText || meta.title, loadingSub || meta.sub);
   try {
     const res = await fetch(url, { ...fetchOpts, headers });
+    const refreshed = res && res.headers && typeof res.headers.get === "function" ? res.headers.get("X-Session-Token") : "";
+    if (refreshed && authToken) {
+      authToken = refreshed;
+      localStorage.setItem("dar_dts_token", refreshed);
+    }
     if (res.status === 401 && !url.startsWith("/api/auth/")) {
-      handleSignedOut();
+      handleSignedOut("Session expired after 30 minutes of inactivity. Please sign in again.");
       throw new Error("Session expired. Please sign in again.");
     }
     return res;
@@ -4375,7 +4380,72 @@ function showAuthError(elId, msg) {
   el.classList.toggle("show", !!msg);
 }
 
-function handleSignedOut() {
+const IDLE_LOGOUT_MS = 30 * 60 * 1000; // 30 minutes inactivity auto-logout
+const IDLE_WARN_MS = 28 * 60 * 1000;   // 2-minute warning before auto-logout
+const LAST_ACTIVITY_KEY = "dar_dts_last_activity";
+let lastActivityRecordedAt = 0;
+let idleWarnedForWindow = false;
+let idleCheckIntervalId = null;
+
+function recordUserActivity(force = false) {
+  if (!authToken) return;
+  const now = Date.now();
+  if (!force && now - lastActivityRecordedAt < 5000) return;
+  lastActivityRecordedAt = now;
+  idleWarnedForWindow = false;
+  try { localStorage.setItem(LAST_ACTIVITY_KEY, String(now)); } catch (_) {}
+}
+
+function getLastActivityTimestamp() {
+  let stored = 0;
+  try { stored = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || 0); } catch (_) {}
+  return Math.max(stored || 0, lastActivityRecordedAt || 0);
+}
+
+async function performIdleAutoLogout() {
+  if (!authToken) return;
+  const tok = authToken;
+  try {
+    fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${tok}` } }).catch(() => {});
+  } catch (_) {}
+  handleSignedOut("You were automatically signed out after 30 minutes of inactivity. Please sign in again.");
+  showToast("Automatically signed out after 30 minutes of inactivity.", true);
+}
+
+function checkIdleInactivity() {
+  if (!authToken || !currentUser) return;
+  const last = getLastActivityTimestamp();
+  if (!last) {
+    recordUserActivity(true);
+    return;
+  }
+  const idleMs = Date.now() - last;
+  if (idleMs >= IDLE_LOGOUT_MS) {
+    performIdleAutoLogout();
+    return;
+  }
+  if (idleMs >= IDLE_WARN_MS && !idleWarnedForWindow) {
+    idleWarnedForWindow = true;
+    showToast("Inactivity notice: You will be automatically signed out in 2 minutes.", true);
+  }
+}
+
+function startIdleLogoutMonitor() {
+  recordUserActivity(true);
+  if (idleCheckIntervalId) clearInterval(idleCheckIntervalId);
+  idleCheckIntervalId = setInterval(checkIdleInactivity, 15000);
+}
+
+function stopIdleLogoutMonitor() {
+  if (idleCheckIntervalId) {
+    clearInterval(idleCheckIntervalId);
+    idleCheckIntervalId = null;
+  }
+  idleWarnedForWindow = false;
+}
+
+function handleSignedOut(reasonMsg = "") {
+  stopIdleLogoutMonitor();
   authToken = "";
   currentUser = null;
   incProgressFilter = "ALL";
@@ -4384,8 +4454,11 @@ function handleSignedOut() {
   lastCheckedIncKey = "";
   lastCheckedOutKey = "";
   localStorage.removeItem("dar_dts_token");
+  try { localStorage.removeItem(LAST_ACTIVITY_KEY); } catch (_) {}
   document.getElementById("app-shell").classList.add("hidden");
   document.getElementById("auth-screen").classList.remove("hidden");
+  showAuthForm("login");
+  if (reasonMsg) showAuthError("login-error", reasonMsg);
 }
 
 function canEditIssuanceOrMailing() {
@@ -4395,6 +4468,7 @@ function canEditIssuanceOrMailing() {
 function applyUserSessionUI() {
   document.getElementById("auth-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
+  startIdleLogoutMonitor();
 
   const rInfo = ROLE_INFO[currentUser.role] || ROLE_INFO.DIVISION_CHIEF;
   document.getElementById("user-avatar").textContent = (currentUser.fullName || currentUser.username || "U").slice(0, 1).toUpperCase();
@@ -11788,12 +11862,30 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("btn-trigger-print").addEventListener("click", () => window.print());
 
-  // Attempt auto-restore existing session
+  // 30-Minute Inactivity Auto-Logout Listeners (activity across tabs + wake-from-sleep)
+  ["mousemove", "mousedown", "keydown", "scroll", "touchstart", "click", "pointerdown"].forEach((evt) => {
+    window.addEventListener(evt, () => recordUserActivity(false), { passive: true });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) checkIdleInactivity();
+  });
+  window.addEventListener("storage", (e) => {
+    if (e.key === "dar_dts_token" && !e.newValue && authToken) {
+      handleSignedOut("You have been signed out.");
+    }
+  });
+
+  // Attempt auto-restore existing session (reject immediately if idle >= 30 minutes)
   if (authToken) {
-    try {
-      await withLoading("Loading DAR RO VIII DTS...", () => loadState(), "Restoring your session");
-    } catch (_) {
-      handleSignedOut();
+    const prevAct = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || 0);
+    if (prevAct && Date.now() - prevAct >= IDLE_LOGOUT_MS) {
+      handleSignedOut("You were automatically signed out after 30 minutes of inactivity. Please sign in again.");
+    } else {
+      try {
+        await withLoading("Loading DAR RO VIII DTS...", () => loadState(), "Restoring your session");
+      } catch (_) {
+        handleSignedOut();
+      }
     }
   } else {
     handleSignedOut();

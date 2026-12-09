@@ -122,10 +122,17 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
+const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes inactivity auto-logout
+
+function setSession(token, userId) {
+  if (!token || !userId) return;
+  sessions.set(token, { userId: String(userId), lastActiveAt: Date.now() });
+}
+
 function createToken(userId = "") {
   if (userId) {
     const payload = Buffer.from(
-      JSON.stringify({ uid: String(userId), exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }),
+      JSON.stringify({ uid: String(userId), exp: Date.now() + SESSION_IDLE_TIMEOUT_MS }),
       "utf8"
     ).toString("base64url");
     const sig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
@@ -677,16 +684,28 @@ function extractDrivePdfObject(urlOrName, fallbackName = "Scanned_Document.pdf")
   return null;
 }
 
-async function hydrateDbFromGoogleSheetTabs() {
-  let baseDb = null;
-  try {
-    if (fs.existsSync(DB_PATH)) {
-      baseDb = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
-    }
-  } catch (_) {}
+async function hydrateDbFromGoogleSheetTabs(seedDb = null) {
+  let baseDb = seedDb && typeof seedDb === "object" ? JSON.parse(JSON.stringify(seedDb)) : null;
+  if (!baseDb) {
+    try {
+      if (fs.existsSync(DB_PATH)) {
+        baseDb = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
+      }
+    } catch (_) {}
+  }
   if (!baseDb || typeof baseDb !== "object") {
     baseDb = buildSeedDatabase();
   }
+  const prevIncMap = new Map((baseDb.incoming || []).map((r) => [String(r.controlNo || "").trim().toLowerCase(), r]));
+  const prevOutByRec = new Map();
+  (baseDb.outgoing || []).forEach((r) => {
+    if (r.recNo) prevOutByRec.set(String(r.recNo).trim().toLowerCase(), r);
+    if (r.userDocNo) prevOutByRec.set(String(r.userDocNo).trim().toLowerCase(), r);
+    if (r.id) prevOutByRec.set(String(r.id).trim().toLowerCase(), r);
+  });
+  const prevIssMap = new Map((baseDb.issuances || []).map((r) => [String(r.id || r.issuanceNo || "").trim().toLowerCase(), r]));
+  const prevMailMap = new Map((baseDb.mailings || []).map((r) => [String(r.id || r.mailingNo || "").trim().toLowerCase(), r]));
+
   const spreadsheetId =
     (baseDb.meta && baseDb.meta.spreadsheetId) ||
     "1aGcUZqjCA0GSfKoxVLdNG64Q6udj2AZniRRK79r9OZE";
@@ -708,6 +727,7 @@ async function hydrateDbFromGoogleSheetTabs() {
   ]);
 
   let hydratedAny = false;
+  let reconciledChanged = false;
 
   // 1. Parse Incoming_DTS (validate header so we never misparse Dashboard tab)
   if (incRes.ok && incRes.rows.length >= 3) {
@@ -719,11 +739,13 @@ async function hydrateDbFromGoogleSheetTabs() {
         const row = incRes.rows[i];
         const cn = gvizCellText(row[0]);
         if (!cn) continue;
+        const prev = prevIncMap.get(cn.toLowerCase()) || null;
         const dateRec = gvizCellIsoDate(row[1]);
         const ym = cn.match(/(?:^|-)((?:19|20)\d{2})(?:-|$)/) || dateRec.match(/^((?:19|20)\d{2})/);
         const rec = {
+          ...(prev || {}),
           controlNo: cn,
-          dtsYear: ym ? ym[1] : String(new Date().getFullYear()),
+          dtsYear: (prev && prev.dtsYear) || (ym ? ym[1] : String(new Date().getFullYear())),
           docCategory: cn.toUpperCase().startsWith("I-") ? "Internal" : "External",
           dateReceived: dateRec,
           timeReceived: gvizCellText(row[2]),
@@ -760,12 +782,16 @@ async function hydrateDbFromGoogleSheetTabs() {
           returnedAs: gvizCellText(row[33]),
           dateReturnedBy: gvizCellText(row[34]),
           archived: gvizCellText(row[35]) === "Archived",
-          history: [],
+          history: (prev && Array.isArray(prev.history)) ? prev.history : [],
         };
         rec.status = computeIncomingAutoStatus(rec);
         parsedInc.push(rec);
       }
-      baseDb.incoming = parsedInc.reverse();
+      const nextInc = parsedInc.reverse();
+      const prevKeys = (baseDb.incoming || []).map((r) => String(r.controlNo || "")).join("|");
+      const nextKeys = nextInc.map((r) => String(r.controlNo || "")).join("|");
+      if (prevKeys !== nextKeys) reconciledChanged = true;
+      baseDb.incoming = nextInc;
       hydratedAny = true;
     }
   }
@@ -780,15 +806,17 @@ async function hydrateDbFromGoogleSheetTabs() {
         const row = outRes.rows[i];
         const keyVal = gvizCellText(row[0]);
         if (!keyVal) continue;
+        const prev = prevOutByRec.get(keyVal.toLowerCase()) || null;
         const isOfficialRec = /^OUT-/i.test(keyVal);
         const recipStr = gvizCellText(row[16]);
         const dateOrig = gvizCellIsoDate(row[1]);
         const ym = keyVal.match(/(?:^|-)((?:19|20)\d{2})(?:-|$)/) || dateOrig.match(/^((?:19|20)\d{2})/);
         parsedOut.push({
-          id: `out-sheet-${i - 2}-${keyVal.replace(/[^A-Za-z0-9]/g, "")}`,
-          recNo: isOfficialRec ? keyVal : "",
-          userDocNo: isOfficialRec ? "" : keyVal,
-          dtsYear: ym ? ym[1] : String(new Date().getFullYear()),
+          ...(prev || {}),
+          id: (prev && prev.id) || `out-sheet-${i - 2}-${keyVal.replace(/[^A-Za-z0-9]/g, "")}`,
+          recNo: isOfficialRec ? keyVal : ((prev && prev.recNo) || ""),
+          userDocNo: isOfficialRec ? ((prev && prev.userDocNo) || "") : keyVal,
+          dtsYear: (prev && prev.dtsYear) || (ym ? ym[1] : String(new Date().getFullYear())),
           dateOriginated: dateOrig,
           originatingDivision: gvizCellText(row[2]),
           subject: gvizCellText(row[3]),
@@ -805,7 +833,9 @@ async function hydrateDbFromGoogleSheetTabs() {
           dateReceivedBack: gvizCellText(row[14]),
           transmissionMode: gvizCellText(row[15]),
           recipientTo: recipStr,
-          furnishedCopy: recipStr ? recipStr.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : [],
+          furnishedCopy: (prev && Array.isArray(prev.furnishedCopy) && prev.furnishedCopy.length)
+            ? prev.furnishedCopy
+            : (recipStr ? recipStr.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean) : []),
           recipientOffice: gvizCellText(row[17]),
           recipientAddress: gvizCellText(row[18]),
           recordsDateReceived: gvizCellIsoDate(row[19]),
@@ -817,7 +847,11 @@ async function hydrateDbFromGoogleSheetTabs() {
           status: gvizCellText(row[25]) || "Draft / Originating",
         });
       }
-      baseDb.outgoing = parsedOut.reverse();
+      const nextOut = parsedOut.reverse();
+      const prevKeys = (baseDb.outgoing || []).map((r) => String(r.recNo || r.userDocNo || r.id || "")).join("|");
+      const nextKeys = nextOut.map((r) => String(r.recNo || r.userDocNo || r.id || "")).join("|");
+      if (prevKeys !== nextKeys) reconciledChanged = true;
+      baseDb.outgoing = nextOut;
       hydratedAny = true;
     }
   }
@@ -837,29 +871,32 @@ async function hydrateDbFromGoogleSheetTabs() {
       const recId = gvizCellText(row[0]);
       const issNo = gvizCellText(row[1]);
       if (!recId && !issNo) continue;
+      const prev = prevIssMap.get((recId || issNo).toLowerCase()) || null;
       const customFields = {};
       const rec = {
-        id: recId || `iss-sheet-${cat.toLowerCase().replace(/\W+/g, "")}-${i}`,
+        ...(prev || {}),
+        id: recId || (prev && prev.id) || `iss-sheet-${cat.toLowerCase().replace(/\W+/g, "")}-${i}`,
         issuanceNo: issNo,
         category: cat,
         dateIssued: "",
-        originatingDivision: "RD",
+        originatingDivision: (prev && prev.originatingDivision) || "RD",
         issuedBy: "",
         refNo: "",
         subject: "",
         remarks: "",
-        status: "Issued / Effective",
-        recipients: [],
+        status: (prev && prev.status) || "Issued / Effective",
+        recipients: (prev && Array.isArray(prev.recipients)) ? prev.recipients : [],
         customFields,
-        attachmentFile: null,
+        attachmentFile: (prev && prev.attachmentFile) || null,
         createdBy: "",
-        createdAt: "",
+        createdAt: (prev && prev.createdAt) || "",
         updatedAt: "",
       };
       cols.forEach((col, cIdx) => {
         const cell = row[cIdx + 1];
         if (col.key === "pdfFile") {
-          rec.attachmentFile = extractDrivePdfObject(gvizCellText(cell), `${issNo || cat}.pdf`);
+          const pdfObj = extractDrivePdfObject(gvizCellText(cell), `${issNo || cat}.pdf`);
+          if (pdfObj) rec.attachmentFile = pdfObj;
         } else if (col.builtin) {
           rec[col.key] = col.type === "date" ? gvizCellIsoDate(cell) : gvizCellText(cell);
         } else {
@@ -872,11 +909,14 @@ async function hydrateDbFromGoogleSheetTabs() {
       rec.refNo = stripNumberedLines(gvizCellText(row[tailStart]));
       rec.createdBy = gvizCellText(row[tailStart + 1]) || "Records Section";
       rec.updatedAt = gvizCellText(row[tailStart + 2]);
-      rec.createdAt = rec.updatedAt;
+      if (!rec.createdAt) rec.createdAt = rec.updatedAt;
       parsedIss.push(rec);
     }
   }
   if (sawIssTab) {
+    const prevKeys = (baseDb.issuances || []).map((r) => String(r.id || r.issuanceNo || "")).join("|");
+    const nextKeys = parsedIss.map((r) => String(r.id || r.issuanceNo || "")).join("|");
+    if (prevKeys !== nextKeys) reconciledChanged = true;
     baseDb.issuances = parsedIss;
     hydratedAny = true;
   }
@@ -895,6 +935,7 @@ async function hydrateDbFromGoogleSheetTabs() {
       const recId = gvizCellText(row[0]);
       const mailNo = gvizCellText(row[1]);
       if (!recId && !mailNo) continue;
+      const prev = prevMailMap.get((recId || mailNo).toLowerCase()) || null;
       const names = stripNumberedLines(gvizCellText(row[8])).split("\n").filter(Boolean);
       const dtsNos = stripNumberedLines(gvizCellText(row[9])).split("\n");
       const tracks = stripNumberedLines(gvizCellText(row[10])).split("\n");
@@ -909,8 +950,10 @@ async function hydrateDbFromGoogleSheetTabs() {
           dateReceived: rDates[k] || "",
         });
       }
+      const pdfObj = extractDrivePdfObject(gvizCellText(row[26]), `${mailNo || courier}.pdf`);
       parsedMail.push({
-        id: recId || `mail-sheet-${courier.toLowerCase()}-${i}`,
+        ...(prev || {}),
+        id: recId || (prev && prev.id) || `mail-sheet-${courier.toLowerCase()}-${i}`,
         mailingNo: mailNo,
         pouchControlNo: gvizCellText(row[2]),
         courier: gvizCellText(row[3]) || courier,
@@ -938,14 +981,17 @@ async function hydrateDbFromGoogleSheetTabs() {
         amount: gvizCellText(row[23]),
         status: gvizCellText(row[24]) || "Mailed / In Transit",
         remarks: gvizCellText(row[25]),
-        attachmentFile: extractDrivePdfObject(gvizCellText(row[26]), `${mailNo || courier}.pdf`),
+        attachmentFile: pdfObj || (prev && prev.attachmentFile) || null,
         updatedAt: gvizCellText(row[27]),
-        createdAt: gvizCellText(row[27]),
-        recipients: [],
+        createdAt: (prev && prev.createdAt) || gvizCellText(row[27]),
+        recipients: (prev && Array.isArray(prev.recipients)) ? prev.recipients : [],
       });
     }
   }
   if (sawMailTab) {
+    const prevKeys = (baseDb.mailings || []).map((r) => String(r.id || r.mailingNo || "")).join("|");
+    const nextKeys = parsedMail.map((r) => String(r.id || r.mailingNo || "")).join("|");
+    if (prevKeys !== nextKeys) reconciledChanged = true;
     baseDb.mailings = parsedMail;
     hydratedAny = true;
   }
@@ -953,7 +999,7 @@ async function hydrateDbFromGoogleSheetTabs() {
   if (hydratedAny) {
     writeDbLocalOnly(baseDb);
     lastSheetHydrateAt = Date.now();
-    return { ok: true, hydrated: true, source: "gviz" };
+    return { ok: true, hydrated: true, source: "gviz", db: baseDb, reconciledChanged };
   }
   return { ok: false, reason: "No Google Sheet tabs could be read" };
 }
@@ -964,17 +1010,27 @@ async function hydrateDbFromSheet(force = false) {
   if (!force && fs.existsSync(DB_PATH) && now - lastSheetHydrateAt < 10000) {
     return { ok: true, cached: true };
   }
+  let cloudDb = null;
   if (gasUrl) {
     const res = await postToAppsScript(gasUrl, { action: "getFullDb" }, 10000);
     if (res.synced && res.json && res.json.ok && res.json.db && typeof res.json.db === "object") {
-      writeDbLocalOnly(res.json.db);
-      lastSheetHydrateAt = Date.now();
-      return { ok: true, hydrated: true, source: "apps_script" };
+      cloudDb = res.json.db;
     }
   }
-  // Fallback: read directly from live Google Sheet tabs via Google Visualization API
-  const gvizRes = await hydrateDbFromGoogleSheetTabs();
-  if (gvizRes.ok) return gvizRes;
+  // Always reconcile against live visible Google Sheet tabs (Incoming_DTS, Outgoing_DTS, Issuance_*, Mailing_*)
+  // so rows manually deleted or added in Google Sheets are reflected immediately!
+  const gvizRes = await hydrateDbFromGoogleSheetTabs(cloudDb);
+  if (gvizRes.ok) {
+    if (cloudDb && gvizRes.reconciledChanged && gasUrl) {
+      postToAppsScript(gasUrl, { action: "saveFullDb", db: gvizRes.db }, 20000).catch(() => {});
+    }
+    return gvizRes;
+  }
+  if (cloudDb) {
+    writeDbLocalOnly(cloudDb);
+    lastSheetHydrateAt = Date.now();
+    return { ok: true, hydrated: true, source: "apps_script" };
+  }
   return { ok: false, reason: gvizRes.reason || "Could not load DB from Google Sheet" };
 }
 
@@ -990,10 +1046,14 @@ function writeDb(db) {
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   const finish = () => {
-    res.writeHead(status, {
+    const headers = {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-    });
+    };
+    if (res._refreshedToken) {
+      headers["X-Session-Token"] = res._refreshedToken;
+    }
+    res.writeHead(status, headers);
     res.end(body);
   };
   if (IS_VERCEL && pendingSheetSavePromise) {
@@ -1049,7 +1109,20 @@ function getAuthUser(req, db) {
   const authHeader = req.headers["authorization"] || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
   if (!token) return null;
-  let userId = sessions.has(token) ? sessions.get(token) : verifyStatelessToken(token);
+  let userId = null;
+  if (sessions.has(token)) {
+    const entry = sessions.get(token);
+    const uid = typeof entry === "string" ? entry : (entry && entry.userId);
+    const lastActive = typeof entry === "object" && entry && entry.lastActiveAt ? entry.lastActiveAt : Date.now();
+    if (!uid || Date.now() - lastActive > SESSION_IDLE_TIMEOUT_MS) {
+      sessions.delete(token);
+      return null;
+    }
+    sessions.set(token, { userId: uid, lastActiveAt: Date.now() });
+    userId = uid;
+  } else {
+    userId = verifyStatelessToken(token);
+  }
   if (!userId) return null;
   const u = db.users.find((x) => x.id === userId) || null;
   return u && (u.approvalStatus || "APPROVED") === "APPROVED" ? u : null;
@@ -2739,7 +2812,7 @@ async function handleApi(req, res, urlObj) {
       }
 
       const token = createToken(user.id);
-      sessions.set(token, user.id);
+      setSession(token, user.id);
       return sendJson(res, 200, {
         ok: true,
         token,
@@ -2780,7 +2853,7 @@ async function handleApi(req, res, urlObj) {
         return sendJson(res, 403, { error: "Account is no longer active." });
       }
       const token = createToken(user.id);
-      sessions.set(token, user.id);
+      setSession(token, user.id);
       return sendJson(res, 200, { ok: true, token, user: sanitizeUser(user) });
     }
 
@@ -2825,14 +2898,21 @@ async function handleApi(req, res, urlObj) {
     if (method === "GET" && pathname === "/api/auth/me") {
       const user = getAuthUser(req, db);
       if (!user) return sendJson(res, 401, { error: "Not authenticated" });
+      const freshTok = createToken(user.id);
+      setSession(freshTok, user.id);
+      res._refreshedToken = freshTok;
       return sendJson(res, 200, { ok: true, user: sanitizeUser(user) });
     }
 
     // ---- PROTECTED ROUTES (Require valid login session) ----
     const user = getAuthUser(req, db);
     if (!user) {
-      return sendJson(res, 401, { error: "Authentication required. Please log in." });
+      return sendJson(res, 401, { error: "Session expired after 30 minutes of inactivity. Please sign in again." });
     }
+    // Slide the 30-minute inactivity expiration window forward on active requests
+    const refreshedToken = createToken(user.id);
+    setSession(refreshedToken, user.id);
+    res._refreshedToken = refreshedToken;
 
     // GET full state (excludes password hashes & raw SMTP password; incoming documents scoped per user role!)
     if (method === "GET" && pathname === "/api/state") {
@@ -3788,7 +3868,8 @@ async function handleApi(req, res, urlObj) {
       target.approvedAt = getManilaNowString();
       if (nextStatus !== "APPROVED") {
         // Revoke any active sessions belonging to this user
-        for (const [tok, sessUid] of sessions.entries()) {
+        for (const [tok, sessVal] of sessions.entries()) {
+          const sessUid = typeof sessVal === "string" ? sessVal : (sessVal && sessVal.userId);
           if (sessUid === uid) sessions.delete(tok);
         }
       }
@@ -3805,7 +3886,8 @@ async function handleApi(req, res, urlObj) {
       if (user.role !== "ADMIN") return sendJson(res, 403, { error: "Admin access required." });
       const uid = decodeURIComponent(pathname.slice("/api/users/".length));
       if (uid === user.id) return sendJson(res, 400, { error: "You cannot delete your own active admin account." });
-      for (const [tok, sessUid] of sessions.entries()) {
+      for (const [tok, sessVal] of sessions.entries()) {
+        const sessUid = typeof sessVal === "string" ? sessVal : (sessVal && sessVal.userId);
         if (sessUid === uid) sessions.delete(tok);
       }
       db.users = db.users.filter((u) => u.id !== uid);
@@ -4039,27 +4121,11 @@ if (IS_VERCEL) {
   const server = http.createServer(requestHandler);
   server.listen(PORT, HOST, () => {
     console.log(`DAR RO VIII Document Tracking System running at http://localhost:${PORT}`);
-    // Automated Google Sheets live DB + Issuance & Mailing sync on startup + every 2 minutes in background
+    // Pull & reconcile live Google Sheet tabs on startup (never overwrite Sheet deletions with stale local data!)
     setTimeout(() => {
-      try {
-        const curDb = readDb();
-        const gasUrl = getActiveAppsScriptUrl(curDb);
-        if (gasUrl && ((curDb.incoming || []).length > 0 || (curDb.outgoing || []).length > 0 || (curDb.issuances || []).length > 0)) {
-          postToAppsScript(gasUrl, { action: "saveFullDb", db: curDb }, 25000).then((r) => {
-            if (r && r.synced && r.json && r.json.ok) console.log(`[Auto-Sync] Synced full DTS database to Google Sheet.`);
-          }).catch(() => {});
-        }
-      } catch (_) {}
-      syncAllIssuancesToSheet().then((r) => {
-        if (r && r.ok) console.log(`[Auto-Sync] Synced ${r.syncedCount} Issuance tab(s) to Google Sheet.`);
+      hydrateDbFromSheet(true).then((r) => {
+        if (r && r.ok) console.log(`[Auto-Sync] Reconciled local DTS database with live Google Sheet (${r.source || "sheet"}).`);
       }).catch(() => {});
-      syncAllMailingsToSheet().then((r) => {
-        if (r && r.ok) console.log(`[Auto-Sync] Synced ${r.syncedCount} Mailing tab(s) to Google Sheet.`);
-      }).catch(() => {});
-    }, 2500);
-    setInterval(() => {
-      syncAllIssuancesToSheet().catch(() => {});
-      syncAllMailingsToSheet().catch(() => {});
-    }, 2 * 60 * 1000);
+    }, 2000);
   });
 }
