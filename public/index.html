@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DAR Eastern Visayas — Document Tracking System (DTS)</title>
   <link rel="icon" type="image/jpeg" href="/dar-ro8-logo.jpg" />
+  <script>
+    try {
+      var _dtsTok = localStorage.getItem("dar_dts_token");
+      var _dtsAct = Number(localStorage.getItem("dar_dts_last_activity") || 0);
+      if (_dtsTok && (!_dtsAct || Date.now() - _dtsAct < 30 * 60 * 1000)) {
+        document.documentElement.classList.add("session-restoring");
+      }
+    } catch (_) {}
+  </script>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>

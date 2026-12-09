@@ -38,6 +38,12 @@ html, body {
 .app-shell { display: flex; min-height: 100vh; }
 
 /* Auth Gateway Screen */
+html.session-restoring #auth-screen { display: none !important; }
+html.session-restoring body {
+  min-height: 100vh;
+  background: radial-gradient(circle at top left, #1b5e20 0%, #0d3b1e 55%, #072211 100%);
+}
+html.session-restoring #global-loader { display: flex !important; }
 .auth-screen {
   min-height: 100vh;
   display: flex;

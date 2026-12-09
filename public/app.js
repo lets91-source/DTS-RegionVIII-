@@ -496,6 +496,7 @@ const LAST_ACTIVITY_KEY = "dar_dts_last_activity";
 let lastActivityRecordedAt = 0;
 let idleWarnedForWindow = false;
 let idleCheckIntervalId = null;
+let lastKeepAliveAt = 0;
 
 function recordUserActivity(force = false) {
   if (!authToken) return;
@@ -529,7 +530,8 @@ function checkIdleInactivity() {
     recordUserActivity(true);
     return;
   }
-  const idleMs = Date.now() - last;
+  const now = Date.now();
+  const idleMs = now - last;
   if (idleMs >= IDLE_LOGOUT_MS) {
     performIdleAutoLogout();
     return;
@@ -538,10 +540,16 @@ function checkIdleInactivity() {
     idleWarnedForWindow = true;
     showToast("Inactivity notice: You will be automatically signed out in 2 minutes.", true);
   }
+  // Silent keep-alive every 10 minutes ONLY when user has been active recently (slides backend 30-min token)
+  if (idleMs < 10 * 60 * 1000 && now - lastKeepAliveAt >= 10 * 60 * 1000) {
+    lastKeepAliveAt = now;
+    apiFetch("/api/auth/me", { silentLoading: true }).catch(() => {});
+  }
 }
 
 function startIdleLogoutMonitor() {
   recordUserActivity(true);
+  lastKeepAliveAt = Date.now();
   if (idleCheckIntervalId) clearInterval(idleCheckIntervalId);
   idleCheckIntervalId = setInterval(checkIdleInactivity, 15000);
 }
@@ -556,6 +564,7 @@ function stopIdleLogoutMonitor() {
 
 function handleSignedOut(reasonMsg = "") {
   stopIdleLogoutMonitor();
+  document.documentElement.classList.remove("session-restoring");
   authToken = "";
   currentUser = null;
   incProgressFilter = "ALL";
@@ -576,6 +585,7 @@ function canEditIssuanceOrMailing() {
 }
 
 function applyUserSessionUI() {
+  document.documentElement.classList.remove("session-restoring");
   document.getElementById("auth-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
   startIdleLogoutMonitor();
@@ -697,7 +707,8 @@ function updateRegisterDivisionOptions() {
 
 async function loadState() {
   const res = await apiFetch("/api/state");
-  if (!res.ok) return handleSignedOut();
+  if (res.status === 401) return handleSignedOut("Session expired after 30 minutes of inactivity. Please sign in again.");
+  if (!res.ok) throw new Error(`Server returned HTTP ${res.status}`);
   state = await res.json();
   currentUser = state.user;
   applyUserSessionUI();
@@ -7985,16 +7996,30 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Attempt auto-restore existing session (reject immediately if idle >= 30 minutes)
+  // Attempt auto-restore existing session on page refresh (never flash Sign In or log out on transient network hiccups!)
   if (authToken) {
     const prevAct = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || 0);
     if (prevAct && Date.now() - prevAct >= IDLE_LOGOUT_MS) {
       handleSignedOut("You were automatically signed out after 30 minutes of inactivity. Please sign in again.");
     } else {
-      try {
-        await withLoading("Loading DAR RO VIII DTS...", () => loadState(), "Restoring your session");
-      } catch (_) {
-        handleSignedOut();
+      let restored = false;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          await withLoading("Loading Documents...", () => loadState(), "Restoring your workspace");
+          restored = true;
+          break;
+        } catch (err) {
+          // If authToken was cleared by a real 401 Unauthorized, stop immediately
+          if (!authToken) break;
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 900));
+        }
+      }
+      if (!restored && authToken) {
+        // Transient network / server timeout — keep user logged in instead of kicking them out!
+        document.documentElement.classList.remove("session-restoring");
+        document.getElementById("auth-screen").classList.add("hidden");
+        document.getElementById("app-shell").classList.remove("hidden");
+        showToast("Connection was slow while refreshing — please refresh again if data didn't finish loading.", true);
       }
     }
   } else {
