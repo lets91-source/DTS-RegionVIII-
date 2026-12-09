@@ -240,7 +240,7 @@
           </div>
           <div class="quick-search-wrap">
             <span class="qs-icon">🔍</span>
-            <input type="text" id="global-track-input" placeholder="Quick track Control No. (e.g. E-11-25-2026-4032)..." />
+            <input type="text" id="global-track-input" autocomplete="off" placeholder="Quick track DTS Number..." />
             <button class="btn btn-sm qs-btn" id="global-track-btn">Track</button>
           </div>
           <button class="btn btn-hero-green" id="btn-new-incoming" title="Records Account Only (Box A)">+ New Incoming</button>
@@ -742,12 +742,12 @@
         <section class="view" id="view-tracker">
           <div class="card tracker-hero">
             <h2>Track Any Incoming or Outgoing Document</h2>
-            <p>Enter a DAR RO VIII Control Number (e.g., <code>E-11-25-2026-4032</code> or <code>OUT-11-25-2026-0001</code>) or select from recent documents below.</p>
+            <p>Encode the exact <strong>DTS Number</strong> and <strong>Sender Name</strong> to verify and view document routing status.</p>
             <div class="tracker-search-row">
-              <input type="text" id="tracker-input" class="input input-lg" placeholder="Enter DTS Control No. or DAR8 Rec. No..." />
+              <input type="text" id="tracker-input" class="input input-lg" autocomplete="off" placeholder="Encode DTS Number (Control No. / DAR8 Rec. No.) *" />
+              <input type="text" id="tracker-sender-input" class="input input-lg" autocomplete="off" placeholder="Encode Sender Name (For Verification) *" />
               <button class="btn btn-primary btn-lg" id="tracker-search-btn">Track Document</button>
             </div>
-            <div class="tracker-chips" id="tracker-recent-chips"></div>
           </div>
 
           <div id="tracker-result"></div>

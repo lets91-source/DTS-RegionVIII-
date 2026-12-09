@@ -4885,30 +4885,81 @@ function renderDivisionPortal() {
 
 // ----------------- Tracker Timeline + Audit History -----------------
 function renderTrackerChips() {
-  const chips = [
-    ...state.incoming.slice(0, 3).map((d) => d.controlNo),
-    ...state.outgoing.slice(0, 2).map((d) => d.recNo || d.userDocNo).filter(Boolean),
-  ];
-  document.getElementById("tracker-recent-chips").innerHTML = chips
-    .map((id) => `<button class="tracker-chip" onclick="openTrack('${esc(id)}')">${esc(id)}</button>`)
-    .join("");
+  // Intentionally disabled: DTS Numbers are never pre-listed in Document Tracker.
+  const el = document.getElementById("tracker-recent-chips");
+  if (el) el.innerHTML = "";
 }
 
-window.openTrack = function (code) {
-  pulseLoading(`Tracking ${code}...`, () => {
+function normalizeVerifyName(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function verifyTrackerSenderName(entered, candidates) {
+  const input = normalizeVerifyName(entered);
+  if (!input || input.length < 2) return false;
+  const inputTokens = input.split(" ").filter((t) => t.length >= 2);
+  if (!inputTokens.length) return false;
+  return (candidates || []).some((raw) => {
+    const target = normalizeVerifyName(raw);
+    if (!target) return false;
+    if (target === input) return true;
+    const targetTokens = target.split(" ").filter(Boolean);
+    // Every encoded word must match a word (or prefix of length >= 3) in the recorded Sender Name
+    return inputTokens.every((tok) =>
+      targetTokens.some((tt) => tt === tok || (tok.length >= 3 && tt.startsWith(tok)))
+    );
+  });
+}
+
+window.openTrack = function (code, fromRow = true) {
+  const cleanCode = String(code || "").trim();
+  const qLow = cleanCode.toLowerCase();
+  pulseLoading(`Tracking document...`, () => {
     switchView("tracker", true);
-    document.getElementById("tracker-input").value = code;
-    runTrackerLookup(code);
-  }, "Loading routing timeline & audit trail");
+    const inp = document.getElementById("tracker-input");
+    const senderInp = document.getElementById("tracker-sender-input");
+    if (inp) inp.value = cleanCode;
+    if (fromRow && cleanCode) {
+      const inc = state.incoming.find((d) => String(d.controlNo || "").toLowerCase() === qLow);
+      const out = !inc && state.outgoing.find((d) => String(d.recNo || "").toLowerCase() === qLow || String(d.userDocNo || "").toLowerCase() === qLow || String(d.id || "").toLowerCase() === qLow);
+      const autoSender = inc ? (inc.senderName || "") : out ? (out.preparedBy || out.originatingDivision || "") : "";
+      if (senderInp) senderInp.value = autoSender;
+      runTrackerLookup(cleanCode, autoSender, true);
+    } else {
+      if (senderInp) {
+        senderInp.value = "";
+        setTimeout(() => senderInp.focus(), 60);
+      }
+      runTrackerLookup(cleanCode, "", false);
+    }
+  }, "Loading Document Tracker");
 };
 
-function runTrackerLookup(query) {
-  const q = (query || "").trim().toLowerCase();
+function runTrackerLookup(query, senderQuery = "", skipSenderCheck = false) {
+  const q = String(query || "").trim().toLowerCase();
+  const senderRaw = String(senderQuery !== undefined ? senderQuery : (document.getElementById("tracker-sender-input")?.value || "")).trim();
   const container = document.getElementById("tracker-result");
-  if (!q) { container.innerHTML = ""; return; }
+  if (!q) {
+    container.innerHTML = `<div class="card" style="padding:24px;text-align:center;color:#5a6a62;">Please encode both the <strong>DTS Number</strong> and <strong>Sender Name</strong> to track a document.</div>`;
+    return;
+  }
+  if (!skipSenderCheck && !senderRaw) {
+    container.innerHTML = `<div class="card" style="padding:24px;text-align:center;color:#9a6b00;font-weight:600;">🔐 Please encode the <strong>Sender Name</strong> to verify your identity before viewing tracking details.</div>`;
+    document.getElementById("tracker-sender-input")?.focus();
+    return;
+  }
 
-  const inc = state.incoming.find((d) => d.controlNo.toLowerCase() === q || d.subject.toLowerCase().includes(q));
+  // Exact DTS Number match only (never partial subject match to prevent exposing other documents)
+  const inc = state.incoming.find((d) => String(d.controlNo || "").trim().toLowerCase() === q);
   if (inc) {
+    if (!skipSenderCheck && !verifyTrackerSenderName(senderRaw, [inc.senderName])) {
+      container.innerHTML = `<div class="card" style="padding:28px;text-align:center;color:#c62828;font-weight:600;">Verification failed — the encoded DTS Number and Sender Name do not match our records. Please double-check both fields and try again.</div>`;
+      return;
+    }
     const sla = computeSLA(inc);
     const due = computeDueDate(inc);
     const assigned = resolveAssignedDivision(inc) || "Pending Routing";
@@ -4956,6 +5007,7 @@ function runTrackerLookup(query) {
         <div class="timeline-header">
           <div>
             <span class="code-pill">${esc(inc.controlNo)}</span>
+            <span class="badge badge-completed" style="margin-left:6px">✓ Sender Verified</span>
             <span class="badge ${sla.cls}" style="margin-left:6px">${esc(sla.label)}</span>
             <span style="margin-left:6px">${statusBadge(inc.status)}</span>
             <h3 style="margin:10px 0 4px">${esc(inc.subject)}</h3>
@@ -4985,12 +5037,15 @@ function runTrackerLookup(query) {
 
   const out = state.outgoing.find(
     (d) =>
-      String(d.recNo || "").toLowerCase() === q ||
-      String(d.userDocNo || "").toLowerCase() === q ||
-      String(d.id || "").toLowerCase() === q ||
-      String(d.subject || "").toLowerCase().includes(q)
+      String(d.recNo || "").trim().toLowerCase() === q ||
+      String(d.userDocNo || "").trim().toLowerCase() === q ||
+      String(d.id || "").trim().toLowerCase() === q
   );
   if (out) {
+    if (!skipSenderCheck && !verifyTrackerSenderName(senderRaw, [out.preparedBy, out.originatingDivision])) {
+      container.innerHTML = `<div class="card" style="padding:28px;text-align:center;color:#c62828;font-weight:600;">Verification failed — the encoded DTS Number and Sender Name do not match our records. Please double-check both fields and try again.</div>`;
+      return;
+    }
     const outKey = getOutgoingKey(out);
     const fcList = Array.isArray(out.furnishedCopy) && out.furnishedCopy.length ? out.furnishedCopy.join(", ") : "None";
     const steps = [
@@ -5017,6 +5072,7 @@ function runTrackerLookup(query) {
           <div>
             ${out.recNo ? `<span class="code-pill out">${esc(out.recNo)}</span>` : `<span class="badge badge-due">⏳ Pending DAR8 Rec. No.</span>`}
             ${out.userDocNo ? `<span class="code-pill" style="margin-left:6px;background:#eceff1;color:#37474f;">User No.: ${esc(out.userDocNo)}</span>` : ""}
+            <span class="badge badge-completed" style="margin-left:6px">✓ Sender Verified</span>
             <span style="margin-left:6px">${statusBadge(out.status)}</span>
             <h3 style="margin:10px 0 4px">${esc(out.subject)}</h3>
             <div class="sub-line">Originating: <strong>${esc(out.originatingDivision)}</strong> • To: <strong>${esc(out.recipientTo)}</strong> (${esc(out.recipientOffice)})</div>
@@ -5040,7 +5096,7 @@ function runTrackerLookup(query) {
     return;
   }
 
-  container.innerHTML = `<div class="card" style="padding:28px;text-align:center;color:#c62828;font-weight:600;">No document found matching "${esc(query)}". Check the Control No. or DAR8 Rec. No. and try again.</div>`;
+  container.innerHTML = `<div class="card" style="padding:28px;text-align:center;color:#c62828;font-weight:600;">Verification failed — no document found matching the encoded DTS Number and Sender Name. Please double-check both fields and try again.</div>`;
 }
 
 // ----------------- Modals, Role-Based Box Locks & Live Auto-Status -----------------
@@ -7781,13 +7837,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Global & View Trackers
   document.getElementById("global-track-btn").addEventListener("click", () => {
     const val = document.getElementById("global-track-input").value.trim();
-    if (val) openTrack(val);
+    if (val) openTrack(val, false);
   });
   document.getElementById("global-track-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); if (e.target.value.trim()) openTrack(e.target.value.trim()); }
+    if (e.key === "Enter") { e.preventDefault(); if (e.target.value.trim()) openTrack(e.target.value.trim(), false); }
   });
-  document.getElementById("tracker-search-btn").addEventListener("click", () => runTrackerLookup(document.getElementById("tracker-input").value));
-  document.getElementById("tracker-input").addEventListener("keydown", (e) => { if (e.key === "Enter") runTrackerLookup(e.target.value); });
+  const triggerTrackerSearch = () => {
+    const numVal = document.getElementById("tracker-input")?.value || "";
+    const senderVal = document.getElementById("tracker-sender-input")?.value || "";
+    runTrackerLookup(numVal, senderVal, false);
+  };
+  document.getElementById("tracker-search-btn").addEventListener("click", triggerTrackerSearch);
+  document.getElementById("tracker-input").addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
+  document.getElementById("tracker-sender-input")?.addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
 
   // Dashboard Top Year Filter + Export CSV & Print
   const dashQYrEl = document.getElementById("dash-q-year");
