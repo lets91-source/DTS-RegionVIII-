@@ -629,8 +629,6 @@ function applyUserSessionUI() {
   const isAdmin = currentUser.role === "ADMIN";
   const navSettings = document.getElementById("nav-settings");
   if (navSettings) navSettings.classList.toggle("hidden", !isAdmin);
-  const adminLinks = document.getElementById("sidebar-admin-links");
-  if (adminLinks) adminLinks.classList.toggle("hidden", !isAdmin);
   document.getElementById("btn-save-settings").classList.toggle("hidden", !isAdmin);
   document.getElementById("admin-issuance-cats-card").classList.toggle("hidden", !isAdmin);
   const btnManageIssCols = document.getElementById("btn-manage-iss-cols");
@@ -1107,8 +1105,6 @@ function populateSelects() {
 
   const sheetUrl = state.meta.spreadsheetUrl || "#";
   const driveUrl = state.meta.driveFolderUrl || "https://drive.google.com/drive/folders/1JJwNkttWowxao0UIhR7k_hKXWI1L_eQC?usp=sharing";
-  document.getElementById("sidebar-sheet-link").href = sheetUrl;
-  document.getElementById("sidebar-drive-link").href = driveUrl;
   document.getElementById("boxa-drive-link").href = driveUrl;
   document.getElementById("settings-sheet-link").href = sheetUrl;
   document.getElementById("set-rd").value = state.meta.regionalDirector || "";

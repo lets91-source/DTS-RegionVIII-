@@ -2106,10 +2106,6 @@ thead .row-select-chk { accent-color: #f5c542; }
         <div class="office-chip">
           <strong>Eastern Visayas RO VIII</strong>
           <span>Sto. Niño Ext., Tacloban City</span>
-          <div id="sidebar-admin-links" class="hidden">
-            <a id="sidebar-sheet-link" href="#" target="_blank" rel="noopener">Open Linked Google Sheet ↗</a>
-            <a id="sidebar-drive-link" href="#" target="_blank" rel="noopener" style="display:block;margin-top:4px;">Open PDF Drive Folder ↗</a>
-          </div>
         </div>
         <button class="btn-logout" id="btn-logout">Sign Out</button>
       </div>
@@ -4532,8 +4528,6 @@ function applyUserSessionUI() {
   const isAdmin = currentUser.role === "ADMIN";
   const navSettings = document.getElementById("nav-settings");
   if (navSettings) navSettings.classList.toggle("hidden", !isAdmin);
-  const adminLinks = document.getElementById("sidebar-admin-links");
-  if (adminLinks) adminLinks.classList.toggle("hidden", !isAdmin);
   document.getElementById("btn-save-settings").classList.toggle("hidden", !isAdmin);
   document.getElementById("admin-issuance-cats-card").classList.toggle("hidden", !isAdmin);
   const btnManageIssCols = document.getElementById("btn-manage-iss-cols");
@@ -5010,8 +5004,6 @@ function populateSelects() {
 
   const sheetUrl = state.meta.spreadsheetUrl || "#";
   const driveUrl = state.meta.driveFolderUrl || "https://drive.google.com/drive/folders/1JJwNkttWowxao0UIhR7k_hKXWI1L_eQC?usp=sharing";
-  document.getElementById("sidebar-sheet-link").href = sheetUrl;
-  document.getElementById("sidebar-drive-link").href = driveUrl;
   document.getElementById("boxa-drive-link").href = driveUrl;
   document.getElementById("settings-sheet-link").href = sheetUrl;
   document.getElementById("set-rd").value = state.meta.regionalDirector || "";
