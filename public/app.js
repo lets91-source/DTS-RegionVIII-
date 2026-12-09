@@ -7919,21 +7919,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("btn-out-bulk-delete")?.addEventListener("click", bulkDeleteSelectedOutgoing);
 
-  // Global & View Trackers
-  document.getElementById("global-track-btn").addEventListener("click", () => {
-    const val = document.getElementById("global-track-input").value.trim();
-    if (val) openTrack(val, false);
-  });
-  document.getElementById("global-track-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); if (e.target.value.trim()) openTrack(e.target.value.trim(), false); }
-  });
+  // Document Tracker Search & Clear
   const triggerTrackerSearch = () => {
     const numVal = document.getElementById("tracker-input")?.value || "";
     const senderVal = document.getElementById("tracker-sender-input")?.value || "";
     runTrackerLookup(numVal, senderVal, false);
   };
-  document.getElementById("tracker-search-btn").addEventListener("click", triggerTrackerSearch);
-  document.getElementById("tracker-input").addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
+  document.getElementById("tracker-search-btn")?.addEventListener("click", triggerTrackerSearch);
+  document.getElementById("tracker-clear-btn")?.addEventListener("click", () => {
+    const numEl = document.getElementById("tracker-input");
+    const senderEl = document.getElementById("tracker-sender-input");
+    const resEl = document.getElementById("tracker-result");
+    if (numEl) numEl.value = "";
+    if (senderEl) senderEl.value = "";
+    if (resEl) resEl.innerHTML = "";
+    numEl?.focus();
+  });
+  document.getElementById("tracker-input")?.addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
   document.getElementById("tracker-sender-input")?.addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
 
   // Dashboard Top Year Filter + Export CSV & Print

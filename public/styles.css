@@ -1056,8 +1056,10 @@ thead .row-select-chk { accent-color: #f5c542; }
 .tracker-hero h2 { margin: 0 0 6px; font-size: 22px; }
 .tracker-hero p { margin: 0 0 16px; color: #d5e8da; font-size: 13.5px; }
 .tracker-hero code { background: rgba(255, 255, 255, 0.16); padding: 2px 6px; border-radius: 4px; color: #fff59d; }
-.tracker-search-row { display: flex; gap: 10px; max-width: 920px; flex-wrap: wrap; }
+.tracker-search-row { display: flex; gap: 10px; max-width: 980px; flex-wrap: wrap; }
 .tracker-search-row .input-lg { flex: 1 1 240px; padding: 11px 14px; font-size: 14px; }
+.tracker-clear-btn { background: rgba(255, 255, 255, 0.14); color: #fff; border: 1px solid rgba(255, 255, 255, 0.42); font-weight: 600; }
+.tracker-clear-btn:hover { background: rgba(255, 255, 255, 0.26); color: #fff; border-color: #fff; }
 .tracker-chips { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 .tracker-chip { background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.28); color: #fff; padding: 5px 11px; border-radius: 99px; font-size: 12px; cursor: pointer; }
 .tracker-chip:hover { background: rgba(255, 255, 255, 0.26); }

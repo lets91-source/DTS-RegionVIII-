@@ -247,11 +247,6 @@
             <span class="clock-dot"></span>
             <span id="topbar-clock-text">—</span>
           </div>
-          <div class="quick-search-wrap">
-            <span class="qs-icon">🔍</span>
-            <input type="text" id="global-track-input" autocomplete="off" placeholder="Quick track DTS Number..." />
-            <button class="btn btn-sm qs-btn" id="global-track-btn">Track</button>
-          </div>
           <button class="btn btn-hero-green" id="btn-new-incoming" title="Records Account Only (Box A)">+ New Incoming</button>
           <button class="btn btn-hero-blue" id="btn-new-outgoing">+ New Outgoing</button>
         </div>
@@ -755,7 +750,8 @@
             <div class="tracker-search-row">
               <input type="text" id="tracker-input" class="input input-lg" autocomplete="off" placeholder="Encode DTS Number (Control No. / DAR8 Rec. No.) *" />
               <input type="text" id="tracker-sender-input" class="input input-lg" autocomplete="off" placeholder="Encode Sender Name (For Verification) *" />
-              <button class="btn btn-primary btn-lg" id="tracker-search-btn">Track Document</button>
+              <button type="button" class="btn btn-primary btn-lg" id="tracker-search-btn">Track Document</button>
+              <button type="button" class="btn btn-lg tracker-clear-btn" id="tracker-clear-btn">Clear</button>
             </div>
           </div>
 

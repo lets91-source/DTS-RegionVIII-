@@ -1073,8 +1073,10 @@ thead .row-select-chk { accent-color: #f5c542; }
 .tracker-hero h2 { margin: 0 0 6px; font-size: 22px; }
 .tracker-hero p { margin: 0 0 16px; color: #d5e8da; font-size: 13.5px; }
 .tracker-hero code { background: rgba(255, 255, 255, 0.16); padding: 2px 6px; border-radius: 4px; color: #fff59d; }
-.tracker-search-row { display: flex; gap: 10px; max-width: 920px; flex-wrap: wrap; }
+.tracker-search-row { display: flex; gap: 10px; max-width: 980px; flex-wrap: wrap; }
 .tracker-search-row .input-lg { flex: 1 1 240px; padding: 11px 14px; font-size: 14px; }
+.tracker-clear-btn { background: rgba(255, 255, 255, 0.14); color: #fff; border: 1px solid rgba(255, 255, 255, 0.42); font-weight: 600; }
+.tracker-clear-btn:hover { background: rgba(255, 255, 255, 0.26); color: #fff; border-color: #fff; }
 .tracker-chips { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 .tracker-chip { background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.28); color: #fff; padding: 5px 11px; border-radius: 99px; font-size: 12px; cursor: pointer; }
 .tracker-chip:hover { background: rgba(255, 255, 255, 0.26); }
@@ -2130,11 +2132,6 @@ thead .row-select-chk { accent-color: #f5c542; }
             <span class="clock-dot"></span>
             <span id="topbar-clock-text">—</span>
           </div>
-          <div class="quick-search-wrap">
-            <span class="qs-icon">🔍</span>
-            <input type="text" id="global-track-input" autocomplete="off" placeholder="Quick track DTS Number..." />
-            <button class="btn btn-sm qs-btn" id="global-track-btn">Track</button>
-          </div>
           <button class="btn btn-hero-green" id="btn-new-incoming" title="Records Account Only (Box A)">+ New Incoming</button>
           <button class="btn btn-hero-blue" id="btn-new-outgoing">+ New Outgoing</button>
         </div>
@@ -2638,7 +2635,8 @@ thead .row-select-chk { accent-color: #f5c542; }
             <div class="tracker-search-row">
               <input type="text" id="tracker-input" class="input input-lg" autocomplete="off" placeholder="Encode DTS Number (Control No. / DAR8 Rec. No.) *" />
               <input type="text" id="tracker-sender-input" class="input input-lg" autocomplete="off" placeholder="Encode Sender Name (For Verification) *" />
-              <button class="btn btn-primary btn-lg" id="tracker-search-btn">Track Document</button>
+              <button type="button" class="btn btn-primary btn-lg" id="tracker-search-btn">Track Document</button>
+              <button type="button" class="btn btn-lg tracker-clear-btn" id="tracker-clear-btn">Clear</button>
             </div>
           </div>
 
@@ -11824,21 +11822,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("btn-out-bulk-delete")?.addEventListener("click", bulkDeleteSelectedOutgoing);
 
-  // Global & View Trackers
-  document.getElementById("global-track-btn").addEventListener("click", () => {
-    const val = document.getElementById("global-track-input").value.trim();
-    if (val) openTrack(val, false);
-  });
-  document.getElementById("global-track-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); if (e.target.value.trim()) openTrack(e.target.value.trim(), false); }
-  });
+  // Document Tracker Search & Clear
   const triggerTrackerSearch = () => {
     const numVal = document.getElementById("tracker-input")?.value || "";
     const senderVal = document.getElementById("tracker-sender-input")?.value || "";
     runTrackerLookup(numVal, senderVal, false);
   };
-  document.getElementById("tracker-search-btn").addEventListener("click", triggerTrackerSearch);
-  document.getElementById("tracker-input").addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
+  document.getElementById("tracker-search-btn")?.addEventListener("click", triggerTrackerSearch);
+  document.getElementById("tracker-clear-btn")?.addEventListener("click", () => {
+    const numEl = document.getElementById("tracker-input");
+    const senderEl = document.getElementById("tracker-sender-input");
+    const resEl = document.getElementById("tracker-result");
+    if (numEl) numEl.value = "";
+    if (senderEl) senderEl.value = "";
+    if (resEl) resEl.innerHTML = "";
+    numEl?.focus();
+  });
+  document.getElementById("tracker-input")?.addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
   document.getElementById("tracker-sender-input")?.addEventListener("keydown", (e) => { if (e.key === "Enter") triggerTrackerSearch(); });
 
   // Dashboard Top Year Filter + Export CSV & Print
