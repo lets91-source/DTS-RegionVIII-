@@ -9936,7 +9936,7 @@ function _renderPrintIncoming(controlNo) {
         </div>
         <div class="slip-grid-2">
           <div class="slip-cell">
-            <div class="slip-kv"><span class="k">Control No.:</span><span class="v"><strong>${esc(d.controlNo)}</strong> (${esc((d.docCategory || (String(d.controlNo || "").toUpperCase().startsWith("I-") ? "Internal" : "External")).toUpperCase())})</span></div>
+            <div class="slip-kv"><span class="k">Control No.:</span><span class="v"><strong>${esc(d.controlNo)}</strong></span></div>
             <div class="slip-kv"><span class="k">Sender:</span><span class="v">${esc(d.senderName)}</span></div>
             <div class="slip-kv"><span class="k">Office:</span><span class="v">${esc(d.senderOffice)}</span></div>
             <div class="slip-kv"><span class="k">Type:</span><span class="v">${esc(d.docType)}</span></div>
