@@ -3072,6 +3072,11 @@ function renderMailingView() {
         ? "Mailing Process Log — All Couriers (PhilPost & JRS)"
         : `Mailing Process Log — ${selectedMailingCourier}`;
   }
+  const btnPhlCert = document.getElementById("btn-philpost-cert");
+  if (btnPhlCert) {
+    const showCert = selectedMailingCourier === "ALL" || String(selectedMailingCourier).toLowerCase().includes("philpost");
+    btnPhlCert.classList.toggle("hidden", !showCert);
+  }
   const canEdit = canEditIssuanceOrMailing();
   const syncLine = document.getElementById("mail-sync-status-line");
   if (syncLine) {
@@ -3148,6 +3153,7 @@ function renderMailingView() {
         <td>${esc(r.remarks || "—")}</td>
         <td class="actions-col">
           <button type="button" class="btn btn-sm btn-primary" onclick="openPrintMailingSlip('${esc(r.id)}')">🖨️ Slip</button>
+          ${String(r.courier || "").toLowerCase().includes("philpost") ? `<button type="button" class="btn btn-sm btn-outline" onclick="openPhilpostCertModal('${esc(r.id)}')" title="Generate PHLPOST Certificate of Mailing">📜 Cert</button>` : ""}
           <button type="button" class="btn btn-sm btn-outline" onclick="openEditMailing('${esc(r.id)}')">${canEdit ? "View / Edit" : "👁️ View"}</button>
           ${canDelete ? `<button type="button" class="btn btn-sm btn-danger" onclick="deleteMailingRecord('${esc(r.id)}')">Delete</button>` : ""}
         </td>
@@ -3603,6 +3609,381 @@ window.openPrintMailingSlip = function (idOrRec) {
   document.getElementById("print-canvas").innerHTML = renderPouchTransmittalSlipHtml(rec);
   openModal("modal-print");
 };
+
+// ----------------- PHLPOST Certificate of Mailing (Based on Pouch Numbers) -----------------
+const PHLPOST_CERT_CATEGORIES = [
+  { group: "DOMESTIC:" },
+  { key: "dom_exp_pouch", label: "Express Pouch", defaultCount: "0" },
+  { key: "dom_exp_mail", label: "Express Mail", defaultCount: "0" },
+  { key: "dom_reg_rc", label: "Registered Mail with Returned Card", defaultCount: "0" },
+  { key: "dom_reg", label: "Registered Mail", defaultCount: "0" },
+  { key: "dom_priority", label: "Priority Mail", defaultCount: "0" },
+  { key: "dom_ordinary", label: "Ordinary Mail", defaultCount: "0" },
+  { key: "dom_other", label: "", defaultCount: "0" },
+  { group: "INTERNATIONAL" },
+  { key: "int_exp_mail", label: "Express Mail", defaultCount: "0" },
+  { key: "int_reg_rc", label: "Registered Mail with Returned Card", defaultCount: "" },
+  { key: "int_reg", label: "Registered Mail", defaultCount: "0" },
+  { key: "int_letter", label: "Letter Post", defaultCount: "0" },
+  { key: "int_small", label: "Small Packet", defaultCount: "0" },
+  { key: "int_pkg", label: "Package", defaultCount: "0" },
+];
+
+const selectedPhlCertIds = new Set();
+
+function getPhilpostRecords() {
+  return (state.mailings || []).filter((r) => String(r.courier || "").toLowerCase().includes("philpost"));
+}
+
+function getMailingRecordCount(r) {
+  const addrs = Array.isArray(r.addressees) ? r.addressees.filter((a) => a && String(a.name || "").trim()) : [];
+  if (addrs.length > 0) return addrs.length;
+  const parsed = parseInt(String(r.numberOfMails || "").trim(), 10);
+  if (!isNaN(parsed) && parsed > 0) return parsed;
+  const names = String(r.recipientName || "").split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean);
+  return names.length || 1;
+}
+
+function formatPouchCertDetailLine(r) {
+  const cnt = getMailingRecordCount(r);
+  const pouchNo = String(r.pouchControlNo || r.mailingNo || "").trim();
+  const docType = String(r.docType || "").trim();
+  const refNo = String(r.docRefNo || "").trim();
+  const subj = String(r.subject || "").trim();
+  const addrs = Array.isArray(r.addressees) ? r.addressees.filter((a) => a && String(a.name || "").trim()) : [];
+  const dtsList = [...new Set(addrs.map((a) => String(a.dtsNumber || "").trim()).filter(Boolean))];
+  const firstName = (addrs[0] && addrs[0].name) || String(r.recipientName || "").split(/\r?\n|;/).map((s) => s.trim()).filter(Boolean)[0] || "";
+
+  const parts = [];
+  if (docType) parts.push(docType);
+  if (refNo) parts.push(refNo);
+  else if (subj && !/^philpost\s*[—-]/i.test(subj)) parts.push(subj);
+  if (dtsList.length && !refNo.includes(dtsList[0])) parts.push(dtsList.slice(0, 3).join(", "));
+  if (pouchNo) parts.push(pouchNo);
+  if (firstName) parts.push(firstName.toUpperCase());
+  const core = parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  return `${core || pouchNo || "PhilPost Mail"} (${cnt})`;
+}
+
+function formatDateMMDDYYYY(iso) {
+  const s = String(iso || "").trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[2]}/${m[3]}/${m[1]}`;
+  return s;
+}
+
+function renderPhilpostCertCategoryRows() {
+  const tbody = document.getElementById("phlcert-cat-tbody");
+  if (!tbody) return;
+  tbody.innerHTML = PHLPOST_CERT_CATEGORIES.map((item) => {
+    if (item.group) {
+      return `<tr class="cat-grp"><td colspan="6">${esc(item.group)}</td></tr>`;
+    }
+    return `
+      <tr data-cat-row="${esc(item.key)}">
+        <td>${esc(item.label || "—")}</td>
+        <td><input type="text" data-cat-field="count" data-cat-key="${esc(item.key)}" value="${esc(item.defaultCount)}" inputmode="numeric" /></td>
+        <td><input type="text" data-cat-field="pmm" data-cat-key="${esc(item.key)}" value="" /></td>
+        <td><input type="text" data-cat-field="stamp" data-cat-key="${esc(item.key)}" value="" /></td>
+        <td><input type="text" data-cat-field="metered" data-cat-key="${esc(item.key)}" value="" /></td>
+        <td><input type="text" data-cat-field="amount" data-cat-key="${esc(item.key)}" value="" /></td>
+      </tr>`;
+  }).join("") + `
+    <tr class="cat-total">
+      <td style="text-align:center;">TOTAL</td>
+      <td style="text-align:center;" id="phlcert-total-count">0</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td style="text-align:right;padding-right:8px;" id="phlcert-total-amount"></td>
+    </tr>`;
+
+  tbody.querySelectorAll("input").forEach((inp) => {
+    inp.addEventListener("input", recalcPhilpostCertTotals);
+  });
+}
+
+function recalcPhilpostCertTotals() {
+  let totalCount = 0;
+  let totalAmt = 0;
+  let hasAmt = false;
+  document.querySelectorAll('#phlcert-cat-tbody input[data-cat-field="count"]').forEach((inp) => {
+    const n = parseInt(String(inp.value || "").replace(/[^\d-]/g, ""), 10);
+    if (!isNaN(n)) totalCount += n;
+  });
+  document.querySelectorAll('#phlcert-cat-tbody input[data-cat-field="amount"]').forEach((inp) => {
+    const raw = String(inp.value || "").replace(/[^0-9.]/g, "");
+    if (raw) {
+      const f = parseFloat(raw);
+      if (!isNaN(f)) { totalAmt += f; hasAmt = true; }
+    }
+  });
+  const cntEl = document.getElementById("phlcert-total-count");
+  if (cntEl) cntEl.textContent = String(totalCount);
+  const amtEl = document.getElementById("phlcert-total-amount");
+  if (amtEl) amtEl.textContent = hasAmt ? totalAmt.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "";
+}
+
+function renderPhilpostCertPouchChecklist() {
+  const listEl = document.getElementById("phlcert-pouch-list");
+  if (!listEl) return;
+  const q = String(document.getElementById("phlcert-pouch-search")?.value || "").trim().toLowerCase();
+  const philRecs = getPhilpostRecords().filter((r) => {
+    if (!q) return true;
+    const hay = [r.mailingNo, r.pouchControlNo, r.docType, r.docRefNo, r.subject, r.recipientName, r.dateMailed].join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+  if (!philRecs.length) {
+    listEl.innerHTML = `<div class="muted-text" style="padding:10px;grid-column:1/-1;">No PhilPost mailing records found. Encode PhilPost pouches first, or type details manually below.</div>`;
+    return;
+  }
+  listEl.innerHTML = philRecs.map((r) => {
+    const checked = selectedPhlCertIds.has(r.id);
+    const cnt = getMailingRecordCount(r);
+    const pouchLbl = r.pouchControlNo ? `${r.pouchControlNo} (${r.mailingNo})` : r.mailingNo;
+    return `
+      <label class="phlcert-pouch-item ${checked ? "checked" : ""}">
+        <input type="checkbox" data-phlcert-id="${esc(r.id)}" ${checked ? "checked" : ""} />
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+            <strong style="color:var(--dar-dark);">${esc(pouchLbl)}</strong>
+            <span class="badge badge-completed" style="font-size:10.5px;padding:1px 6px;">${cnt} mail${cnt === 1 ? "" : "s"}</span>
+          </div>
+          <div class="sub-line" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(formatDateShort(r.dateMailed) || r.dateMailed || "")} • ${esc(r.docType || r.subject || "PhilPost Pouch")}</div>
+        </div>
+      </label>`;
+  }).join("");
+
+  listEl.querySelectorAll("input[data-phlcert-id]").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      const id = chk.getAttribute("data-phlcert-id");
+      if (chk.checked) selectedPhlCertIds.add(id);
+      else selectedPhlCertIds.delete(id);
+      chk.closest(".phlcert-pouch-item")?.classList.toggle("checked", chk.checked);
+      syncPhilpostCertFromSelection(true);
+    });
+  });
+}
+
+function syncPhilpostCertFromSelection(rebuildLines = true) {
+  const allPhil = getPhilpostRecords();
+  const chosen = allPhil.filter((r) => selectedPhlCertIds.has(r.id));
+  const totalMails = chosen.reduce((sum, r) => sum + getMailingRecordCount(r), 0);
+  const totalAmt = chosen.reduce((sum, r) => {
+    const v = parseFloat(String(r.amount || "").replace(/[^0-9.]/g, ""));
+    return sum + (isNaN(v) ? 0 : v);
+  }, 0);
+
+  const pill = document.getElementById("phlcert-selected-pill");
+  if (pill) pill.textContent = `${chosen.length} pouch${chosen.length === 1 ? "" : "es"} • ${totalMails} mail${totalMails === 1 ? "" : "s"}`;
+
+  // Put auto-summed count into chosen target category and reset other count cells to defaults
+  const autoKey = document.getElementById("phlcert-auto-cat")?.value || "dom_reg_rc";
+  PHLPOST_CERT_CATEGORIES.forEach((item) => {
+    if (item.group) return;
+    const cntInp = document.querySelector(`#phlcert-cat-tbody input[data-cat-field="count"][data-cat-key="${item.key}"]`);
+    const amtInp = document.querySelector(`#phlcert-cat-tbody input[data-cat-field="amount"][data-cat-key="${item.key}"]`);
+    if (cntInp) cntInp.value = item.key === autoKey ? String(totalMails) : item.defaultCount;
+    if (amtInp && item.key === autoKey && totalAmt > 0) amtInp.value = totalAmt.toFixed(2);
+    else if (amtInp && item.key !== autoKey) amtInp.value = "";
+  });
+  recalcPhilpostCertTotals();
+
+  if (rebuildLines) {
+    const lines = chosen.map((r, idx) => `${idx + 1}. ${formatPouchCertDetailLine(r)}`);
+    const ta = document.getElementById("phlcert-details-text");
+    if (ta) ta.value = lines.join("\n");
+  }
+}
+
+window.openPhilpostCertModal = function (preselectId = "") {
+  renderPhilpostCertCategoryRows();
+  selectedPhlCertIds.clear();
+  const allPhil = getPhilpostRecords();
+  if (preselectId) {
+    selectedPhlCertIds.add(preselectId);
+  } else {
+    const today = todayISO();
+    const todays = allPhil.filter((r) => String(r.dateMailed || "").startsWith(today));
+    const seed = todays.length ? todays : allPhil.slice(0, 10);
+    seed.forEach((r) => selectedPhlCertIds.add(r.id));
+  }
+
+  // Restore saved defaults for signatories/office fields
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("dar_phlpost_cert_defaults") || "{}"); } catch (_) {}
+  const preRec = preselectId ? allPhil.find((r) => r.id === preselectId) : null;
+  document.getElementById("phlcert-pca").value = saved.pca || "";
+  document.getElementById("phlcert-ref").value = saved.ref || "";
+  document.getElementById("phlcert-postoffice").value = saved.postOffice || "";
+  document.getElementById("phlcert-name").value = saved.name || "DEPARTMENT OF AGRARIAN REFORM RO-08";
+  document.getElementById("phlcert-office").value = saved.office || "Records Section";
+  document.getElementById("phlcert-address").value = saved.address || "Sto. Niño Extn., Tacloban City";
+  document.getElementById("phlcert-date").value = (preRec && preRec.dateMailed) || todayISO();
+  document.getElementById("phlcert-serial").value = saved.serial || "";
+  document.getElementById("phlcert-mailed-by").value = saved.mailedBy || "DIANA JANE C. ENERO";
+  document.getElementById("phlcert-funds-by").value = saved.fundsBy || "MICHAEL C. MITARAN, CPA";
+  document.getElementById("phlcert-approved-by").value = saved.approvedBy || "IRENE P. MARCHADO";
+  const srch = document.getElementById("phlcert-pouch-search");
+  if (srch) srch.value = "";
+
+  renderPhilpostCertPouchChecklist();
+  syncPhilpostCertFromSelection(true);
+  openModal("modal-philpost-cert");
+};
+
+function renderPhilpostCertificateHtml(cfg) {
+  const bagongSvg = `
+    <svg viewBox="0 0 90 52" width="76" height="44" xmlns="http://www.w3.org/2000/svg" aria-label="Bagong Pilipinas">
+      <circle cx="45" cy="18" r="10" fill="#f5b800"/>
+      <path d="M18,22 C28,8 40,12 45,20 C52,12 64,8 74,22 C64,20 55,24 45,28 C35,24 26,20 18,22 Z" fill="#0038a8"/>
+      <path d="M22,26 C32,22 40,26 45,30 C52,26 60,22 70,26 C62,33 52,34 45,33 C38,34 28,33 22,26 Z" fill="#ce1126"/>
+      <text x="45" y="45" text-anchor="middle" font-family="Arial,sans-serif" font-weight="800" font-size="7.5" fill="#0038a8">BAGONG PILIPINAS</text>
+    </svg>`;
+  const phlpostMark = `
+    <svg viewBox="0 0 36 28" width="28" height="22" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="14" cy="7" r="4" fill="#f5b800"/>
+      <path d="M6,24 L14,12 L26,14 L18,24 Z" fill="#f5b800"/>
+      <path d="M16,13 L30,7 L28,13 Z" fill="#1c2f5c"/>
+    </svg>`;
+
+  const rowsHtml = PHLPOST_CERT_CATEGORIES.map((item) => {
+    if (item.group) {
+      return `<tr class="grp-row"><td>${esc(item.group)}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
+    }
+    const vals = cfg.rows[item.key] || {};
+    return `
+      <tr>
+        <td>${esc(item.label)}</td>
+        <td class="c-num">${esc(vals.count ?? "")}</td>
+        <td class="c-num">${esc(vals.pmm ?? "")}</td>
+        <td class="c-num">${esc(vals.stamp ?? "")}</td>
+        <td class="c-num">${esc(vals.metered ?? "")}</td>
+        <td class="c-amt">${esc(vals.amount ?? "")}</td>
+      </tr>`;
+  }).join("");
+
+  const detailLines = String(cfg.details || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const detailsHtml = detailLines.length
+    ? detailLines.map((line) => `<div class="phlpost-details-line">${esc(line)}</div>`).join("")
+    : `<div class="phlpost-details-line" style="color:#666;">&nbsp;</div>`;
+
+  return `
+    <div class="phlpost-cert-page">
+      <div class="phlpost-hdr">
+        <div class="phlpost-hdr-left">
+          <div>Republic of the Philippines</div>
+          <div class="corp">PHILIPPINE POSTAL CORPORATION</div>
+          <div><span class="reg">Region VIII</span></div>
+        </div>
+        <div>
+          <div class="phlpost-logo-box">
+            <span class="phlpost-wordmark">PHLPOST</span>
+            ${phlpostMark}
+          </div>
+          <div class="phlpost-tagline">We Deliver... We Care</div>
+        </div>
+        <div class="phlpost-hdr-right">${bagongSvg}</div>
+      </div>
+
+      <div class="phlpost-title">CERTIFICATE OF MAILING</div>
+
+      <div class="phlpost-meta">
+        <div>
+          <div class="phlpost-meta-row"><span class="lbl">PCA / Permit No.</span><span class="val">${esc(cfg.pca)}</span></div>
+          <div class="phlpost-meta-row"><span class="lbl">Name:</span><span class="val">${esc(cfg.name)}</span></div>
+          <div class="phlpost-meta-row"><span class="lbl">Office</span><span class="val">${esc(cfg.office)}</span></div>
+          <div class="phlpost-meta-row"><span class="lbl">Address</span><span class="val">${esc(cfg.address)}</span></div>
+        </div>
+        <div>
+          <div class="phlpost-meta-row right"><span class="lbl">Reference No:</span><span class="val">${esc(cfg.ref)}</span></div>
+          <div class="phlpost-meta-row right"><span class="lbl">Post Office:</span><span class="val">${esc(cfg.postOffice)}</span></div>
+          <div class="phlpost-meta-row right"><span class="lbl">&nbsp;</span><span class="val"></span></div>
+          <div class="phlpost-meta-row right"><span class="lbl">Date of Mailing:</span><span class="val">${esc(formatDateMMDDYYYY(cfg.dateOfMailing))}</span></div>
+        </div>
+      </div>
+
+      <table class="phlpost-tbl">
+        <thead>
+          <tr>
+            <th rowspan="2" style="width:27%;">Mail Category</th>
+            <th rowspan="2" style="width:13%;">No. of Mails<br/>Posted</th>
+            <th rowspan="2" style="width:14%;">PMM<br/>Reading</th>
+            <th colspan="3">Amount of Mails Posted</th>
+          </tr>
+          <tr>
+            <th style="width:13%;">Stamp</th>
+            <th style="width:13%;">Metered</th>
+            <th style="width:20%;">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr class="total-row">
+            <td style="text-align:center;">TOTAL</td>
+            <td class="c-num">${esc(cfg.totalCount)}</td>
+            <td></td>
+            <td></td>
+            <td></td>
+            <td class="c-amt">${esc(cfg.totalAmount)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="phlpost-outer-box">
+        <div class="phlpost-sign-top">
+          <div>
+            <div class="phlpost-sign-lbl">Mailed by:</div>
+            <div class="phlpost-sign-name">${esc(cfg.mailedBy)}</div>
+            <div class="phlpost-sign-role">Printed Name &amp; Signature<br/>Client Representative</div>
+          </div>
+          <div>
+            <div class="phlpost-sign-lbl">Funds Available</div>
+            <div class="phlpost-sign-name">${esc(cfg.fundsBy)}</div>
+            <div class="phlpost-sign-role">Printed Name &amp; Signature Client's<br/>Finance</div>
+          </div>
+          <div>
+            <div class="phlpost-sign-lbl">Approved by:</div>
+            <div class="phlpost-sign-name">${esc(cfg.approvedBy)}</div>
+            <div class="phlpost-sign-role">Printed Name &amp; Signature Authorized<br/>Official</div>
+          </div>
+        </div>
+
+        <div class="phlpost-sign-bot">
+          <div>
+            <div class="phlpost-sign-lbl">Received and verified by:</div>
+            <div class="phlpost-sign-name">&nbsp;</div>
+            <div class="phlpost-sign-role">Printed Name &amp; Signature<br/>Receiving Clerk</div>
+          </div>
+          <div>
+            <div class="phlpost-sign-lbl">&nbsp;</div>
+            <div class="phlpost-sign-name">&nbsp;</div>
+            <div class="phlpost-sign-role">Printed Name &amp; Signature<br/>PostMaster</div>
+          </div>
+        </div>
+
+        <div class="phlpost-dist-box">
+          <div class="phlpost-dist-center">To be accomplished by the PCA Permit Holder/Client or Authorised Representative in three (3) copies</div>
+          <div>Distribution: Original – PPC Regional Accountant (thru the PM); Duplicate – Client's copy; Triplicate – PM's file</div>
+        </div>
+
+        <div class="phlpost-note-box">
+          <div><strong>Note:</strong> 1. This serves as your billing statement when signed by the Postmaster.</div>
+          <div style="padding-left:30px;">2. Please make payments within (7) days if you are availing of the Deferred Payment Scheme;</div>
+          <div style="padding-left:42px;">within thirty (30) days when availing of the Postage Charge Account Service</div>
+        </div>
+
+        <div class="phlpost-details-box">
+          ${detailsHtml}
+        </div>
+      </div>
+
+      ${cfg.serial ? `<div class="phlpost-serial-foot">${esc(cfg.serial)}</div>` : ""}
+    </div>`;
+}
 
 window.deleteMailingRecord = async function (id) {
   const rec = (state.mailings || []).find((r) => r.id === id);
@@ -7502,6 +7883,88 @@ document.addEventListener("DOMContentLoaded", async () => {
     showToast(`☁️ Synced ${data.syncedCount} Mailing tab(s): ${tabs}`);
     await loadState();
   });
+  document.getElementById("btn-philpost-cert")?.addEventListener("click", () => {
+    openPhilpostCertModal("");
+  });
+  document.getElementById("phlcert-pouch-search")?.addEventListener("input", renderPhilpostCertPouchChecklist);
+  document.getElementById("btn-phlcert-sel-today")?.addEventListener("click", () => {
+    const today = todayISO();
+    selectedPhlCertIds.clear();
+    getPhilpostRecords().filter((r) => String(r.dateMailed || "").startsWith(today)).forEach((r) => selectedPhlCertIds.add(r.id));
+    renderPhilpostCertPouchChecklist();
+    syncPhilpostCertFromSelection(true);
+  });
+  document.getElementById("btn-phlcert-sel-all")?.addEventListener("click", () => {
+    const q = String(document.getElementById("phlcert-pouch-search")?.value || "").trim().toLowerCase();
+    getPhilpostRecords().forEach((r) => {
+      if (!q || [r.mailingNo, r.pouchControlNo, r.docType, r.docRefNo, r.subject, r.recipientName, r.dateMailed].join(" ").toLowerCase().includes(q)) {
+        selectedPhlCertIds.add(r.id);
+      }
+    });
+    renderPhilpostCertPouchChecklist();
+    syncPhilpostCertFromSelection(true);
+  });
+  document.getElementById("btn-phlcert-sel-clear")?.addEventListener("click", () => {
+    selectedPhlCertIds.clear();
+    renderPhilpostCertPouchChecklist();
+    syncPhilpostCertFromSelection(true);
+  });
+  document.getElementById("phlcert-auto-cat")?.addEventListener("change", () => syncPhilpostCertFromSelection(false));
+  document.getElementById("btn-phlcert-rebuild-lines")?.addEventListener("click", () => syncPhilpostCertFromSelection(true));
+  document.getElementById("form-philpost-cert")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const rows = {};
+    PHLPOST_CERT_CATEGORIES.forEach((item) => {
+      if (item.group) return;
+      const getVal = (field) => {
+        const el = document.querySelector(`#phlcert-cat-tbody input[data-cat-field="${field}"][data-cat-key="${item.key}"]`);
+        return el ? String(el.value || "").trim() : "";
+      };
+      rows[item.key] = {
+        count: getVal("count"),
+        pmm: getVal("pmm"),
+        stamp: getVal("stamp"),
+        metered: getVal("metered"),
+        amount: getVal("amount"),
+      };
+    });
+    const cfg = {
+      pca: document.getElementById("phlcert-pca").value.trim(),
+      ref: document.getElementById("phlcert-ref").value.trim(),
+      postOffice: document.getElementById("phlcert-postoffice").value.trim(),
+      name: document.getElementById("phlcert-name").value.trim() || "DEPARTMENT OF AGRARIAN REFORM RO-08",
+      office: document.getElementById("phlcert-office").value.trim() || "Records Section",
+      address: document.getElementById("phlcert-address").value.trim() || "Sto. Niño Extn., Tacloban City",
+      dateOfMailing: document.getElementById("phlcert-date").value.trim(),
+      serial: document.getElementById("phlcert-serial").value.trim(),
+      mailedBy: document.getElementById("phlcert-mailed-by").value.trim(),
+      fundsBy: document.getElementById("phlcert-funds-by").value.trim(),
+      approvedBy: document.getElementById("phlcert-approved-by").value.trim(),
+      details: document.getElementById("phlcert-details-text").value,
+      rows,
+      totalCount: document.getElementById("phlcert-total-count")?.textContent || "0",
+      totalAmount: document.getElementById("phlcert-total-amount")?.textContent || "",
+    };
+    try {
+      localStorage.setItem("dar_phlpost_cert_defaults", JSON.stringify({
+        pca: cfg.pca,
+        ref: cfg.ref,
+        postOffice: cfg.postOffice,
+        name: cfg.name,
+        office: cfg.office,
+        address: cfg.address,
+        serial: cfg.serial,
+        mailedBy: cfg.mailedBy,
+        fundsBy: cfg.fundsBy,
+        approvedBy: cfg.approvedBy,
+      }));
+    } catch (_) {}
+    closeModal("modal-philpost-cert");
+    document.getElementById("print-modal-title").textContent = `PHLPOST Certificate of Mailing — ${formatDateMMDDYYYY(cfg.dateOfMailing) || todayISO()}`;
+    document.getElementById("print-canvas").innerHTML = renderPhilpostCertificateHtml(cfg);
+    openModal("modal-print");
+  });
+
   document.getElementById("btn-export-mail").addEventListener("click", () => {
     const label = selectedMailingCourier === "ALL" ? "All" : selectedMailingCourier.replace(/[^A-Za-z0-9]+/g, "-");
     downloadCsv(`DAR-RO8-Mailing-${label}-${todayISO()}.csv`, getFilteredMailings());

@@ -648,6 +648,7 @@
                 <select id="mail-filter-year" class="select select-sm" style="min-width:110px;" title="Filter by Year"></select>
                 <button type="button" class="btn btn-outline" id="btn-clear-mail-filters">Clear Filters</button>
                 <button type="button" class="btn btn-outline" id="btn-sync-mail-sheets" title="Push Mailing tabs to Google Sheet">☁️ Sync to Sheet</button>
+                <button type="button" class="btn btn-outline" id="btn-philpost-cert" title="Generate Official PHLPOST Certificate of Mailing from Pouch Numbers">📜 Certificate of Mailing</button>
                 <button class="btn btn-outline" id="btn-export-mail">Export CSV</button>
                 <button class="btn btn-primary" id="btn-add-mailing">+ New Mailing</button>
               </div>
@@ -1923,6 +1924,141 @@
             <button type="button" class="btn btn-outline" id="btn-cancel-mailing" data-close="modal-mailing">Cancel</button>
             <button type="submit" class="btn btn-blue" id="btn-save-mailing">Save Mailing Record</button>
           </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PHLPOST CERTIFICATE OF MAILING (BASED ON POUCH NUMBERS) -->
+  <div class="modal-backdrop" id="modal-philpost-cert" aria-hidden="true">
+    <div class="modal modal-xl">
+      <div class="modal-header green">
+        <div>
+          <h2>PHLPOST Certificate of Mailing (Region VIII)</h2>
+          <p>Select PhilPost Pouch Number(s) to auto-compute Total Mails Posted and generate the official bottom details list</p>
+        </div>
+        <button class="modal-close" data-close="modal-philpost-cert" aria-label="Close">✕</button>
+      </div>
+      <form id="form-philpost-cert">
+        <div class="modal-body">
+          <!-- STEP 1: SELECT PHILPOST POUCH NUMBERS -->
+          <div class="phlcert-pouch-box">
+            <div class="phlcert-pouch-head">
+              <div>
+                <strong>1. Select PhilPost Pouch Number(s)</strong>
+                <span class="badge badge-completed" id="phlcert-selected-pill" style="margin-left:8px;">0 pouches • 0 mails</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <input type="search" id="phlcert-pouch-search" class="input" style="width:210px;padding:5px 9px;font-size:12.5px;" placeholder="🔍 Filter Pouch No. / Subject..." />
+                <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-sel-today">Today's Pouches</button>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-sel-all">Select All</button>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-sel-clear">Clear</button>
+              </div>
+            </div>
+            <div class="phlcert-pouch-list" id="phlcert-pouch-list"></div>
+          </div>
+
+          <!-- STEP 2: HEADER METADATA -->
+          <div class="form-grid-3" style="margin-top:14px;">
+            <label class="field">
+              <span>PCA / Permit No.</span>
+              <input type="text" id="phlcert-pca" class="input" placeholder="Optional PCA / Permit No." />
+            </label>
+            <label class="field">
+              <span>Reference No.</span>
+              <input type="text" id="phlcert-ref" class="input" placeholder="Optional Reference No." />
+            </label>
+            <label class="field">
+              <span>Post Office</span>
+              <input type="text" id="phlcert-postoffice" class="input" placeholder="e.g. Tacloban City Post Office" />
+            </label>
+            <label class="field">
+              <span>Name *</span>
+              <input type="text" id="phlcert-name" class="input" required value="DEPARTMENT OF AGRARIAN REFORM RO-08" />
+            </label>
+            <label class="field">
+              <span>Office *</span>
+              <input type="text" id="phlcert-office" class="input" required value="Records Section" />
+            </label>
+            <label class="field">
+              <span>Date of Mailing *</span>
+              <input type="date" id="phlcert-date" class="input" required />
+            </label>
+            <label class="field col-span-2">
+              <span>Address *</span>
+              <input type="text" id="phlcert-address" class="input" required value="Sto. Niño Extn., Tacloban City" />
+            </label>
+            <label class="field">
+              <span>Bottom-Right Control / Serial No.</span>
+              <input type="text" id="phlcert-serial" class="input" placeholder="e.g. 1698" />
+            </label>
+          </div>
+
+          <!-- STEP 3: MAIL CATEGORY COUNTS & AMOUNTS -->
+          <div class="phlcert-section-bar" style="margin-top:14px;">
+            <strong>2. Mail Category Breakdown</strong>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;">
+              <span>Auto-fill selected Pouch mails into:</span>
+              <select id="phlcert-auto-cat" class="select select-sm" style="min-width:250px;">
+                <option value="dom_reg_rc" selected>Domestic — Registered Mail with Returned Card</option>
+                <option value="dom_exp_pouch">Domestic — Express Pouch</option>
+                <option value="dom_exp_mail">Domestic — Express Mail</option>
+                <option value="dom_reg">Domestic — Registered Mail</option>
+                <option value="dom_priority">Domestic — Priority Mail</option>
+                <option value="dom_ordinary">Domestic — Ordinary Mail</option>
+                <option value="int_exp_mail">International — Express Mail</option>
+                <option value="int_reg_rc">International — Registered Mail with Returned Card</option>
+                <option value="int_reg">International — Registered Mail</option>
+                <option value="int_letter">International — Letter Post</option>
+                <option value="int_small">International — Small Packet</option>
+                <option value="int_pkg">International — Package</option>
+              </select>
+            </label>
+          </div>
+          <div class="table-wrap" style="margin-top:6px;">
+            <table class="phlcert-cat-table">
+              <thead>
+                <tr>
+                  <th style="text-align:left;">Mail Category</th>
+                  <th style="width:95px;">No. of Mails</th>
+                  <th style="width:110px;">PMM Reading</th>
+                  <th style="width:95px;">Stamp</th>
+                  <th style="width:95px;">Metered</th>
+                  <th style="width:105px;">Amount</th>
+                </tr>
+              </thead>
+              <tbody id="phlcert-cat-tbody"></tbody>
+            </table>
+          </div>
+
+          <!-- STEP 4: SIGNATORIES -->
+          <div class="form-grid-3" style="margin-top:14px;">
+            <label class="field">
+              <span>Mailed by (Client Representative)</span>
+              <input type="text" id="phlcert-mailed-by" class="input" value="DIANA JANE C. ENERO" />
+            </label>
+            <label class="field">
+              <span>Funds Available (Client's Finance)</span>
+              <input type="text" id="phlcert-funds-by" class="input" value="MICHAEL C. MITARAN, CPA" />
+            </label>
+            <label class="field">
+              <span>Approved by (Authorized Official)</span>
+              <input type="text" id="phlcert-approved-by" class="input" value="IRENE P. MARCHADO" />
+            </label>
+          </div>
+
+          <!-- STEP 5: BOTTOM DETAILS LIST BASED ON POUCH NUMBERS -->
+          <div class="field" style="margin-top:14px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+              <span><strong>3. Bottom Details Based on Selected Pouch Number(s)</strong> <span class="muted-text">(Auto-generated — you may also edit any line before printing)</span></span>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-rebuild-lines">🔄 Refresh Details from Selected Pouches</button>
+            </div>
+            <textarea id="phlcert-details-text" class="textarea" rows="6" placeholder="Select PhilPost Pouch Number(s) above to populate numbered details (1. ..., 2. ..., ...)"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modal-philpost-cert">Cancel</button>
+          <button type="submit" class="btn btn-primary">🖨️ Preview &amp; Print Certificate of Mailing</button>
         </div>
       </form>
     </div>
