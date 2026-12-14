@@ -3734,7 +3734,7 @@ function renderPhilpostCertPouchChecklist() {
     return hay.includes(q);
   });
   if (!philRecs.length) {
-    listEl.innerHTML = `<div class="muted-text" style="padding:10px;grid-column:1/-1;">No PhilPost mailing records found. Encode PhilPost pouches first, or type details manually below.</div>`;
+    listEl.innerHTML = `<div class="muted-text" style="padding:10px;">No PhilPost Pouch Numbers found. Encode PhilPost mailings first, or type details manually below.</div>`;
     return;
   }
   listEl.innerHTML = philRecs.map((r) => {
@@ -3742,10 +3742,10 @@ function renderPhilpostCertPouchChecklist() {
     const cnt = getMailingRecordCount(r);
     const pouchLbl = r.pouchControlNo ? `${r.pouchControlNo} (${r.mailingNo})` : r.mailingNo;
     return `
-      <label class="phlcert-pouch-item ${checked ? "checked" : ""}">
-        <input type="checkbox" data-phlcert-id="${esc(r.id)}" ${checked ? "checked" : ""} />
+      <label class="multi-drop-item" style="align-items:flex-start;padding:7px 10px;">
+        <input type="checkbox" data-phlcert-id="${esc(r.id)}" ${checked ? "checked" : ""} style="margin-top:2px;" />
         <div style="min-width:0;flex:1;">
-          <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
             <strong style="color:var(--dar-dark);">${esc(pouchLbl)}</strong>
             <span class="badge badge-completed" style="font-size:10.5px;padding:1px 6px;">${cnt} mail${cnt === 1 ? "" : "s"}</span>
           </div>
@@ -3759,7 +3759,34 @@ function renderPhilpostCertPouchChecklist() {
       const id = chk.getAttribute("data-phlcert-id");
       if (chk.checked) selectedPhlCertIds.add(id);
       else selectedPhlCertIds.delete(id);
-      chk.closest(".phlcert-pouch-item")?.classList.toggle("checked", chk.checked);
+      syncPhilpostCertFromSelection(true);
+    });
+  });
+}
+
+function renderPhilpostCertPouchChips(chosen) {
+  const chipsEl = document.getElementById("phlcert-pouch-chips");
+  const trigText = document.getElementById("phlcert-pouch-trigger-text");
+  const totalMails = chosen.reduce((sum, r) => sum + getMailingRecordCount(r), 0);
+  if (trigText) {
+    trigText.textContent = chosen.length
+      ? `${chosen.length} Pouch Number${chosen.length === 1 ? "" : "s"} selected (${totalMails} mail${totalMails === 1 ? "" : "s"})`
+      : "— Select Pouch Number(s) (Multi-Select) —";
+  }
+  if (!chipsEl) return;
+  if (!chosen.length) {
+    chipsEl.innerHTML = "";
+    return;
+  }
+  chipsEl.innerHTML = chosen.map((r) => {
+    const lbl = r.pouchControlNo || r.mailingNo || "Pouch";
+    const cnt = getMailingRecordCount(r);
+    return `<span class="fc-chip">${esc(lbl)} (${cnt}) <button type="button" data-phlcert-rm="${esc(r.id)}" aria-label="Remove ${esc(lbl)}">×</button></span>`;
+  }).join("");
+  chipsEl.querySelectorAll("button[data-phlcert-rm]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedPhlCertIds.delete(btn.getAttribute("data-phlcert-rm"));
+      renderPhilpostCertPouchChecklist();
       syncPhilpostCertFromSelection(true);
     });
   });
@@ -3776,6 +3803,7 @@ function syncPhilpostCertFromSelection(rebuildLines = true) {
 
   const pill = document.getElementById("phlcert-selected-pill");
   if (pill) pill.textContent = `${chosen.length} pouch${chosen.length === 1 ? "" : "es"} • ${totalMails} mail${totalMails === 1 ? "" : "s"}`;
+  renderPhilpostCertPouchChips(chosen);
 
   // Put auto-summed count into chosen target category and reset other count cells to defaults
   const autoKey = document.getElementById("phlcert-auto-cat")?.value || "dom_reg_rc";
@@ -3826,6 +3854,10 @@ window.openPhilpostCertModal = function (preselectId = "") {
   document.getElementById("phlcert-approved-by").value = saved.approvedBy || "IRENE P. MARCHADO";
   const srch = document.getElementById("phlcert-pouch-search");
   if (srch) srch.value = "";
+  const panel = document.getElementById("phlcert-pouch-panel");
+  if (panel) panel.classList.add("hidden");
+  const trig = document.getElementById("phlcert-pouch-trigger");
+  if (trig) trig.setAttribute("aria-expanded", "false");
 
   renderPhilpostCertPouchChecklist();
   syncPhilpostCertFromSelection(true);
@@ -7886,6 +7918,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-philpost-cert")?.addEventListener("click", () => {
     openPhilpostCertModal("");
   });
+  const phlDropWrap = document.getElementById("phlcert-pouch-dropdown");
+  const phlDropTrig = document.getElementById("phlcert-pouch-trigger");
+  const phlDropPanel = document.getElementById("phlcert-pouch-panel");
+  if (phlDropTrig && phlDropPanel) {
+    phlDropTrig.addEventListener("click", () => {
+      const opening = phlDropPanel.classList.contains("hidden");
+      phlDropPanel.classList.toggle("hidden", !opening);
+      phlDropTrig.setAttribute("aria-expanded", opening ? "true" : "false");
+      if (opening) {
+        renderPhilpostCertPouchChecklist();
+        setTimeout(() => document.getElementById("phlcert-pouch-search")?.focus(), 40);
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (phlDropWrap && !phlDropWrap.contains(e.target)) {
+        phlDropPanel.classList.add("hidden");
+        phlDropTrig.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
   document.getElementById("phlcert-pouch-search")?.addEventListener("input", renderPhilpostCertPouchChecklist);
   document.getElementById("btn-phlcert-sel-today")?.addEventListener("click", () => {
     const today = todayISO();

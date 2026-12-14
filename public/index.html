@@ -1941,25 +1941,8 @@
       </div>
       <form id="form-philpost-cert">
         <div class="modal-body">
-          <!-- STEP 1: SELECT PHILPOST POUCH NUMBERS -->
-          <div class="phlcert-pouch-box">
-            <div class="phlcert-pouch-head">
-              <div>
-                <strong>1. Select PhilPost Pouch Number(s)</strong>
-                <span class="badge badge-completed" id="phlcert-selected-pill" style="margin-left:8px;">0 pouches • 0 mails</span>
-              </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                <input type="search" id="phlcert-pouch-search" class="input" style="width:210px;padding:5px 9px;font-size:12.5px;" placeholder="🔍 Filter Pouch No. / Subject..." />
-                <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-sel-today">Today's Pouches</button>
-                <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-sel-all">Select All</button>
-                <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-sel-clear">Clear</button>
-              </div>
-            </div>
-            <div class="phlcert-pouch-list" id="phlcert-pouch-list"></div>
-          </div>
-
-          <!-- STEP 2: HEADER METADATA -->
-          <div class="form-grid-3" style="margin-top:14px;">
+          <!-- STEP 1: HEADER METADATA -->
+          <div class="form-grid-3">
             <label class="field">
               <span>PCA / Permit No.</span>
               <input type="text" id="phlcert-pca" class="input" placeholder="Optional PCA / Permit No." />
@@ -2047,13 +2030,34 @@
             </label>
           </div>
 
-          <!-- STEP 5: BOTTOM DETAILS LIST BASED ON POUCH NUMBERS -->
+          <!-- STEP 3: BOTTOM DETAILS LIST BASED ON POUCH NUMBERS -->
           <div class="field" style="margin-top:14px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
-              <span><strong>3. Bottom Details Based on Selected Pouch Number(s)</strong> <span class="muted-text">(Auto-generated — you may also edit any line before printing)</span></span>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <span>
+                <strong>3. Bottom Details Based on Selected Pouch Number(s)</strong>
+                <span class="badge badge-completed" id="phlcert-selected-pill" style="margin-left:6px;">0 pouches • 0 mails</span>
+              </span>
               <button type="button" class="btn btn-sm btn-outline" id="btn-phlcert-rebuild-lines">🔄 Refresh Details from Selected Pouches</button>
             </div>
-            <textarea id="phlcert-details-text" class="textarea" rows="6" placeholder="Select PhilPost Pouch Number(s) above to populate numbered details (1. ..., 2. ..., ...)"></textarea>
+            <div class="multi-drop" id="phlcert-pouch-dropdown" style="margin-bottom:6px;">
+              <button type="button" class="multi-drop-trigger" id="phlcert-pouch-trigger" aria-expanded="false">
+                <span id="phlcert-pouch-trigger-text">— Select Pouch Number(s) (Multi-Select) —</span>
+                <span class="multi-drop-caret">▾</span>
+              </button>
+              <div class="multi-drop-panel hidden" id="phlcert-pouch-panel">
+                <div class="multi-drop-top">
+                  <input type="search" id="phlcert-pouch-search" class="input" style="padding:6px 9px;font-size:12.5px;width:100%;" placeholder="🔍 Search Pouch No., Doc Type, Subject, Date..." />
+                  <div class="multi-drop-quick">
+                    <button type="button" id="btn-phlcert-sel-today">Today's Pouches</button>
+                    <button type="button" id="btn-phlcert-sel-all">Select All</button>
+                    <button type="button" id="btn-phlcert-sel-clear">Clear</button>
+                  </div>
+                </div>
+                <div class="multi-drop-list" id="phlcert-pouch-list" style="max-height:220px;"></div>
+              </div>
+            </div>
+            <div class="fc-chips-row" id="phlcert-pouch-chips" style="margin-bottom:8px;"></div>
+            <textarea id="phlcert-details-text" class="textarea" rows="6" placeholder="Select one or more Pouch Number(s) from the dropdown above to display numbered details here (1. ..., 2. ..., ...)"></textarea>
           </div>
         </div>
         <div class="modal-footer">

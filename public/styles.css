@@ -1196,8 +1196,8 @@ thead .row-select-chk { accent-color: #f5c542; }
 .slip-reminder { text-align: center; font-weight: 900; font-size: 10px; padding: 4px; background: #fff8e1; border: 1.5px solid #000; margin-bottom: 4px; }
 .slip-footer { display: flex; justify-content: space-between; font-size: 8.5px; color: #333; padding-top: 2px; }
 
-/* Multi-Select Furnished Copy Dropdown */
-.multi-drop-wrap { position: relative; width: 100%; }
+/* Multi-Select Furnished Copy & Pouch Dropdowns */
+.multi-drop-wrap, .multi-drop { position: relative; width: 100%; }
 .multi-drop-trigger {
   width: 100%;
   display: flex;
@@ -1218,7 +1218,7 @@ thead .row-select-chk { accent-color: #f5c542; }
 .multi-drop-trigger:hover { border-color: var(--dar-green); }
 .multi-drop-trigger[aria-expanded="true"] { border-color: var(--dar-green); box-shadow: 0 0 0 3px rgba(27, 94, 32, 0.12); }
 .multi-drop-caret { font-size: 13px; color: var(--muted); }
-.multi-drop-menu {
+.multi-drop-menu, .multi-drop-panel {
   position: absolute;
   left: 0;
   right: 0;
@@ -1229,6 +1229,10 @@ thead .row-select-chk { accent-color: #f5c542; }
   border-radius: 10px;
   box-shadow: 0 12px 30px rgba(13, 59, 30, 0.18);
   padding: 10px;
+}
+#phlcert-pouch-panel {
+  top: auto;
+  bottom: calc(100% + 5px);
 }
 .multi-drop-top { display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; }
 .multi-drop-quick { display: flex; gap: 6px; flex-wrap: wrap; }
