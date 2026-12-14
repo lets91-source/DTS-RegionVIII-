@@ -60,11 +60,16 @@ const logoPath = path.join(root, "public", "dar-ro8-logo.jpg");
 const logoDataUri = fs.existsSync(logoPath)
   ? "data:image/jpeg;base64," + fs.readFileSync(logoPath).toString("base64")
   : "/dar-ro8-logo.jpg";
+const phlLogoPath = path.join(root, "public", "phlpost-logo.png");
+const phlLogoDataUri = fs.existsSync(phlLogoPath)
+  ? "data:image/png;base64," + fs.readFileSync(phlLogoPath).toString("base64")
+  : "/phlpost-logo.png";
 
 const bundled = html
   .replace('<link rel="stylesheet" href="/styles.css" />', "<style>\n" + css + "\n</style>")
   .replace('<script src="/app.js"></script>', "<script>\n" + gasShim + "\n" + js + "\n</script>")
-  .split("/dar-ro8-logo.jpg").join(logoDataUri);
+  .split("/dar-ro8-logo.jpg").join(logoDataUri)
+  .split("/phlpost-logo.png").join(phlLogoDataUri);
 
 const outPath = path.join(root, "google-apps-script", "Index.html");
 fs.mkdirSync(path.dirname(outPath), { recursive: true });

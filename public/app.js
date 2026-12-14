@@ -3872,12 +3872,6 @@ function renderPhilpostCertificateHtml(cfg) {
       <path d="M22,26 C32,22 40,26 45,30 C52,26 60,22 70,26 C62,33 52,34 45,33 C38,34 28,33 22,26 Z" fill="#ce1126"/>
       <text x="45" y="45" text-anchor="middle" font-family="Arial,sans-serif" font-weight="800" font-size="7.5" fill="#0038a8">BAGONG PILIPINAS</text>
     </svg>`;
-  const phlpostMark = `
-    <svg viewBox="0 0 36 28" width="28" height="22" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="14" cy="7" r="4" fill="#f5b800"/>
-      <path d="M6,24 L14,12 L26,14 L18,24 Z" fill="#f5b800"/>
-      <path d="M16,13 L30,7 L28,13 Z" fill="#1c2f5c"/>
-    </svg>`;
 
   const rowsHtml = PHLPOST_CERT_CATEGORIES.map((item) => {
     if (item.group) {
@@ -3911,12 +3905,8 @@ function renderPhilpostCertificateHtml(cfg) {
           <div class="corp">PHILIPPINE POSTAL CORPORATION</div>
           <div><span class="reg">Region VIII</span></div>
         </div>
-        <div>
-          <div class="phlpost-logo-box">
-            <span class="phlpost-wordmark">PHLPOST</span>
-            ${phlpostMark}
-          </div>
-          <div class="phlpost-tagline">We Deliver... We Care</div>
+        <div class="phlpost-logo-box">
+          <img src="/phlpost-logo.png" alt="PHLPOST — You Send. We Deliver." class="phlpost-logo-img" />
         </div>
         <div class="phlpost-hdr-right">${bagongSvg}</div>
       </div>
