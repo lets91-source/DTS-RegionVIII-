@@ -2937,6 +2937,21 @@ function getMailingAddresseesList(r) {
   return [];
 }
 
+const MAIL_ADDRESSEE_CATEGORIES = [
+  { key: "dom_reg_rc", label: "Registered Mail with Returned Card" },
+  { key: "dom_priority", label: "Priority Mail" },
+  { key: "dom_exp_pouch", label: "Express Pouch" },
+  { key: "dom_exp_mail", label: "Express Mail" },
+  { key: "dom_reg", label: "Registered Mail" },
+  { key: "dom_ordinary", label: "Ordinary Mail" },
+  { key: "int_exp_mail", label: "Int'l — Express Mail" },
+  { key: "int_reg_rc", label: "Int'l — Registered Mail w/ Return Card" },
+  { key: "int_reg", label: "Int'l — Registered Mail" },
+  { key: "int_letter", label: "Int'l — Letter Post" },
+  { key: "int_small", label: "Int'l — Small Packet" },
+  { key: "int_pkg", label: "Int'l — Package" },
+];
+
 function renderMailingAddresseesEditor(items = []) {
   const rowsWrap = document.getElementById("mail-addressees-rows");
   const addBtn = document.getElementById("btn-mail-add-addressee");
@@ -2946,7 +2961,7 @@ function renderMailingAddresseesEditor(items = []) {
 
   const initial = Array.isArray(items) && items.length
     ? items
-    : [{ name: "", dtsNumber: "", trackingNo: "", dateReceived: "" }];
+    : [{ name: "", dtsNumber: "", mailCategory: "dom_reg_rc", trackingNo: "", dateReceived: "" }];
 
   const syncRows = () => {
     const rows = [...rowsWrap.querySelectorAll(".mail-addr-row")];
@@ -2969,24 +2984,31 @@ function renderMailingAddresseesEditor(items = []) {
 
   const addRow = (item = {}, focusNew = true) => {
     const idx = rowsWrap.querySelectorAll(".mail-addr-row").length + 1;
+    const selCat = String(item.mailCategory || "dom_reg_rc").trim() || "dom_reg_rc";
+    const catOpts = MAIL_ADDRESSEE_CATEGORIES.map(
+      (c) => `<option value="${esc(c.key)}" ${c.key === selCat ? "selected" : ""}>${esc(c.label)}</option>`
+    ).join("");
     const row = document.createElement("div");
     row.className = "mail-addr-row";
     row.innerHTML = `
       <span class="multi-name-num">${idx}</span>
       <input type="text" class="input mail-addr-name" value="${esc(item.name || "")}" placeholder="Name of Addressee..." />
       <input type="text" class="input mail-addr-dts" value="${esc(item.dtsNumber || "")}" placeholder="e.g. E-2910 / I-3137" />
+      <select class="select mail-addr-cat" title="Mail Category (Priority Mail, Registered Mail with Returned Card, etc.)">${catOpts}</select>
       <input type="text" class="input mail-addr-track" value="${esc(item.trackingNo || "")}" placeholder="Tracking / Waybill No." />
       <input type="date" class="input mail-addr-recv" value="${esc(item.dateReceived || "")}" title="Date Received / Return Card" />
       <button type="button" class="multi-name-rm" title="Remove addressee ${idx}">✕</button>
     `;
     rowsWrap.appendChild(row);
     const nameInp = row.querySelector(".mail-addr-name");
-    row.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", syncRows));
+    row.querySelectorAll("input, select").forEach((inp) => inp.addEventListener("input", syncRows));
     const rmBtn = row.querySelector(".multi-name-rm");
     if (rmBtn) {
       rmBtn.addEventListener("click", () => {
         if (rowsWrap.querySelectorAll(".mail-addr-row").length <= 1) {
           row.querySelectorAll("input").forEach((inp) => (inp.value = ""));
+          const catEl = row.querySelector(".mail-addr-cat");
+          if (catEl) catEl.value = "dom_reg_rc";
           syncRows();
           return;
         }
@@ -3014,6 +3036,7 @@ function readMailingAddresseesFromModal() {
     .map((row) => ({
       name: (row.querySelector(".mail-addr-name")?.value || "").trim(),
       dtsNumber: (row.querySelector(".mail-addr-dts")?.value || "").trim(),
+      mailCategory: (row.querySelector(".mail-addr-cat")?.value || "dom_reg_rc").trim(),
       trackingNo: (row.querySelector(".mail-addr-track")?.value || "").trim(),
       dateReceived: (row.querySelector(".mail-addr-recv")?.value || "").trim(),
     }))
@@ -3805,15 +3828,35 @@ function syncPhilpostCertFromSelection(rebuildLines = true) {
   if (pill) pill.textContent = `${chosen.length} pouch${chosen.length === 1 ? "" : "es"} • ${totalMails} mail${totalMails === 1 ? "" : "s"}`;
   renderPhilpostCertPouchChips(chosen);
 
-  // Put auto-summed count into chosen target category and reset other count cells to defaults
+  // Tally each addressee row into its own Mail Category (e.g. Priority Mail vs Registered Mail with Returned Card);
+  // fall back to #phlcert-auto-cat for legacy rows that don't have mailCategory set
   const autoKey = document.getElementById("phlcert-auto-cat")?.value || "dom_reg_rc";
+  const validCatKeys = new Set(PHLPOST_CERT_CATEGORIES.filter((c) => !c.group).map((c) => c.key));
+  const countsByCat = {};
+  chosen.forEach((r) => {
+    const addrs = Array.isArray(r.addressees) ? r.addressees.filter((a) => a && String(a.name || "").trim()) : [];
+    if (addrs.length > 0) {
+      addrs.forEach((a) => {
+        const ck = validCatKeys.has(a.mailCategory) ? a.mailCategory : autoKey;
+        countsByCat[ck] = (countsByCat[ck] || 0) + 1;
+      });
+    } else {
+      const cnt = getMailingRecordCount(r);
+      countsByCat[autoKey] = (countsByCat[autoKey] || 0) + cnt;
+    }
+  });
+
+  // Put auto-tallied counts into their respective category rows
+  const primaryAmtKey = Object.keys(countsByCat).length === 1 ? Object.keys(countsByCat)[0] : autoKey;
   PHLPOST_CERT_CATEGORIES.forEach((item) => {
     if (item.group) return;
     const cntInp = document.querySelector(`#phlcert-cat-tbody input[data-cat-field="count"][data-cat-key="${item.key}"]`);
     const amtInp = document.querySelector(`#phlcert-cat-tbody input[data-cat-field="amount"][data-cat-key="${item.key}"]`);
-    if (cntInp) cntInp.value = item.key === autoKey ? String(totalMails) : item.defaultCount;
-    if (amtInp && item.key === autoKey && totalAmt > 0) amtInp.value = totalAmt.toFixed(2);
-    else if (amtInp && item.key !== autoKey) amtInp.value = "";
+    if (cntInp) {
+      cntInp.value = countsByCat[item.key] ? String(countsByCat[item.key]) : item.defaultCount;
+    }
+    if (amtInp && item.key === primaryAmtKey && totalAmt > 0) amtInp.value = totalAmt.toFixed(2);
+    else if (amtInp && item.key !== primaryAmtKey) amtInp.value = "";
   });
   recalcPhilpostCertTotals();
 

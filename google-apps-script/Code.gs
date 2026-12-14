@@ -1737,6 +1737,7 @@ function gasApiDispatch(req) {
         return {
           name: String((a && a.name) || "").trim(),
           dtsNumber: String((a && a.dtsNumber) || "").trim(),
+          mailCategory: String((a && a.mailCategory) || "").trim(),
           trackingNo: String((a && a.trackingNo) || "").trim(),
           dateReceived: String((a && a.dateReceived) || "").trim(),
         };

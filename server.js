@@ -942,10 +942,12 @@ async function hydrateDbFromGoogleSheetTabs(seedDb = null) {
       const rDates = stripNumberedLines(gvizCellText(row[11])).split("\n");
       const rowCount = Math.max(names.length, dtsNos.filter(Boolean).length, tracks.filter(Boolean).length);
       const addressees = [];
+      const prevAddrs = prev && Array.isArray(prev.addressees) ? prev.addressees : [];
       for (let k = 0; k < rowCount; k++) {
         addressees.push({
           name: names[k] || "",
           dtsNumber: dtsNos[k] || "",
+          mailCategory: (prevAddrs[k] && prevAddrs[k].mailCategory) || "",
           trackingNo: tracks[k] || "",
           dateReceived: rDates[k] || "",
         });
@@ -3709,6 +3711,7 @@ async function handleApi(req, res, urlObj) {
         .map((a) => ({
           name: String((a && a.name) || "").trim(),
           dtsNumber: String((a && a.dtsNumber) || "").trim(),
+          mailCategory: String((a && a.mailCategory) || "").trim(),
           trackingNo: String((a && a.trackingNo) || "").trim(),
           dateReceived: String((a && a.dateReceived) || "").trim(),
         }))
