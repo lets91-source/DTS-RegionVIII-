@@ -3865,14 +3865,6 @@ window.openPhilpostCertModal = function (preselectId = "") {
 };
 
 function renderPhilpostCertificateHtml(cfg) {
-  const bagongSvg = `
-    <svg viewBox="0 0 90 52" width="76" height="44" xmlns="http://www.w3.org/2000/svg" aria-label="Bagong Pilipinas">
-      <circle cx="45" cy="18" r="10" fill="#f5b800"/>
-      <path d="M18,22 C28,8 40,12 45,20 C52,12 64,8 74,22 C64,20 55,24 45,28 C35,24 26,20 18,22 Z" fill="#0038a8"/>
-      <path d="M22,26 C32,22 40,26 45,30 C52,26 60,22 70,26 C62,33 52,34 45,33 C38,34 28,33 22,26 Z" fill="#ce1126"/>
-      <text x="45" y="45" text-anchor="middle" font-family="Arial,sans-serif" font-weight="800" font-size="7.5" fill="#0038a8">BAGONG PILIPINAS</text>
-    </svg>`;
-
   const rowsHtml = PHLPOST_CERT_CATEGORIES.map((item) => {
     if (item.group) {
       return `<tr class="grp-row"><td>${esc(item.group)}</td><td></td><td></td><td></td><td></td><td></td></tr>`;
@@ -3908,7 +3900,9 @@ function renderPhilpostCertificateHtml(cfg) {
         <div class="phlpost-logo-box">
           <img src="/phlpost-logo.png" alt="PHLPOST — You Send. We Deliver." class="phlpost-logo-img" />
         </div>
-        <div class="phlpost-hdr-right">${bagongSvg}</div>
+        <div class="phlpost-hdr-right">
+          <img src="/bagong-pilipinas-logo.png" alt="Bagong Pilipinas" class="phlpost-bagong-img" />
+        </div>
       </div>
 
       <div class="phlpost-title">CERTIFICATE OF MAILING</div>
