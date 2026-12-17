@@ -1308,24 +1308,20 @@ function gasApiDispatch(req) {
       else if (role === "RD_SECRETARY") division = "RD";
       else if (role === "ARD_SECRETARY" && division !== "ARDO" && division !== "ARDA") division = "ARDO";
 
+      const otp = String(Math.floor(100000 + Math.random() * 900000));
+      const regChallengeId = Utilities.getUuid().replace(/-/g, "");
       const salt = Utilities.getUuid().slice(0, 8);
-      const newUser = {
-        id: "u-" + Utilities.getUuid().slice(0, 8),
-        username: username,
-        fullName: fullName,
-        email: email,
-        emailVerified: false,
-        otpVerifiedOnce: false,
-        role: role,
-        division: division,
-        passwordHash: hashPass_(password, salt),
-        approvalStatus: "PENDING",
-        createdAt: new Date().toISOString(),
-      };
-      db.users.push(newUser);
-      writeDb_(db);
-      syncUsersSheet_(db.users);
-      return { ok: true, pendingApproval: true, message: "Registration submitted! Your account awaits confirmation by the System Administrator. Once approved, you will complete a one-time 6-digit Email OTP on your first sign-in.", user: sanitizeUser_(newUser) };
+      CacheService.getScriptCache().put(
+        "dts_reg_" + regChallengeId,
+        JSON.stringify({ username: username, fullName: fullName, email: email, role: role, division: division, passwordHash: hashPass_(password, salt), otp: otp }),
+        300
+      );
+      sendEmailDirect_({
+        to: email,
+        subject: "[DAR Eastern Visayas DTS] Verify Your Email — OTP: " + otp,
+        body: "Hello " + fullName + ",\n\nYour 6-digit email verification code for DAR Eastern Visayas DTS registration is: " + otp + "\n\nThis code expires in 5 minutes.",
+      });
+      return { ok: true, otpRequired: true, challengeId: regChallengeId, maskedEmail: email.replace(/(^.).*(@.*$)/, "$1***$2"), expiresInSeconds: 300 };
     }
 
     if (method === "POST" && (pathname === "/api/auth/verify-register-otp" || pathname === "/api/auth/register/verify-otp")) {
@@ -1340,6 +1336,7 @@ function gasApiDispatch(req) {
         fullName: reg.fullName,
         email: reg.email,
         emailVerified: true,
+        otpVerifiedOnce: false,
         role: reg.role,
         division: reg.division,
         passwordHash: reg.passwordHash,

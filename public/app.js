@@ -6929,7 +6929,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (payload.password !== payload.confirmPassword) {
       return showAuthError("register-error", "Passwords do not match.");
     }
-    await withLoading("Submitting Registration...", async () => {
+    await withLoading("Sending Verification OTP...", async () => {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -6952,11 +6952,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (data.pendingApproval) {
         e.target.reset();
         updateRegisterDivisionOptions();
-        okBox.innerHTML = `✅ <strong>Registration Submitted!</strong> Account <code>${esc(data.user.username)}</code> (${esc(data.user.fullName)}) is now <strong>Pending Admin Confirmation</strong>. Once approved, you will complete a one-time Email OTP on your first sign-in.`;
+        okBox.innerHTML = `✅ <strong>Registration Submitted!</strong> Account <code>${esc(data.user.username)}</code> (${esc(data.user.fullName)}) is now <strong>Pending Admin Confirmation</strong>. Once approved, you will complete a one-time Email OTP on your 1st login only.`;
         okBox.classList.add("show");
         showToast("Registration submitted — waiting for Admin confirmation.");
       }
-    }, "Saving registration for Admin approval");
+    }, "Sending 6-digit email verification code");
   });
 
   // Register OTP Verify (Step 2 — Verifies email & submits account for Admin confirmation!)
@@ -7000,6 +7000,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) return showAuthError("reg-otp-error", data.error || "Failed to resend code.");
+      if (data.challengeId) activeRegOtpChallengeId = data.challengeId;
       startRegOtpTimer(data.expiresInSec || 300);
       document.getElementById("reg-otp-code-input").value = "";
       document.getElementById("reg-otp-code-input").focus();
