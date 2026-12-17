@@ -1242,19 +1242,19 @@ function gasApiDispatch(req) {
       if (appr === "PENDING") return { ok: false, statusCode: 403, error: "Your account is pending confirmation by the System Administrator." };
       if (appr === "REJECTED") return { ok: false, statusCode: 403, error: "Your registration was declined by the System Administrator." };
 
-      const otpOn = db.meta && db.meta.loginOtpEnabled === true;
+      const otpOn = db.meta && db.meta.loginOtpEnabled !== false;
       const userEmail = String(user.email || "").trim();
-      if (otpOn && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+      if (otpOn && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail) && user.otpVerifiedOnce === false) {
         const otp = String(Math.floor(100000 + Math.random() * 900000));
         const challengeId = Utilities.getUuid().replace(/-/g, "");
         CacheService.getScriptCache().put("dts_otp_" + challengeId, JSON.stringify({ userId: user.id, otp: otp }), 300);
         sendEmailDirect_({
           to: userEmail,
-          subject: "[DAR Eastern Visayas DTS] Your Login Verification Code: " + otp,
-          body: "Your 6-digit DAR Eastern Visayas DTS login OTP is: " + otp + "\n\nThis code expires in 5 minutes.",
+          subject: "[DAR Eastern Visayas DTS] Your One-Time Verification Code: " + otp,
+          body: "Your one-time 6-digit DAR Eastern Visayas DTS verification code is: " + otp + "\n\nThis code expires in 5 minutes. After verifying once, future sign-ins will not require OTP.",
         });
         const masked = userEmail.replace(/(^.).*(@.*$)/, "$1***$2");
-        return { ok: true, otpRequired: true, challengeId: challengeId, maskedEmail: masked, expiresInSeconds: 300 };
+        return { ok: true, otpRequired: true, oneTimeOtp: true, challengeId: challengeId, maskedEmail: masked, expiresInSeconds: 300 };
       }
 
       const newTok = Utilities.getUuid().replace(/-/g, "");
@@ -1270,6 +1270,9 @@ function gasApiDispatch(req) {
       CacheService.getScriptCache().remove("dts_otp_" + String(body.challengeId || ""));
       const user = db.users.find(function (u) { return u.id === ch.userId; });
       if (!user) return { ok: false, statusCode: 404, error: "User not found." };
+      user.otpVerifiedOnce = true;
+      user.emailVerified = true;
+      writeDb_(db);
       const newTok = Utilities.getUuid().replace(/-/g, "");
       CacheService.getScriptCache().put("dts_sess_" + newTok, user.id, SESSION_IDLE_SECONDS);
       return { ok: true, token: newTok, user: sanitizeUser_(user) };
@@ -1305,20 +1308,24 @@ function gasApiDispatch(req) {
       else if (role === "RD_SECRETARY") division = "RD";
       else if (role === "ARD_SECRETARY" && division !== "ARDO" && division !== "ARDA") division = "ARDO";
 
-      const otp = String(Math.floor(100000 + Math.random() * 900000));
-      const regChallengeId = Utilities.getUuid().replace(/-/g, "");
       const salt = Utilities.getUuid().slice(0, 8);
-      CacheService.getScriptCache().put(
-        "dts_reg_" + regChallengeId,
-        JSON.stringify({ username: username, fullName: fullName, email: email, role: role, division: division, passwordHash: hashPass_(password, salt), otp: otp }),
-        300
-      );
-      sendEmailDirect_({
-        to: email,
-        subject: "[DAR Eastern Visayas DTS] Verify Your Email — OTP: " + otp,
-        body: "Hello " + fullName + ",\n\nYour 6-digit email verification code for DAR Eastern Visayas DTS is: " + otp + "\n\nThis code expires in 5 minutes.",
-      });
-      return { ok: true, otpRequired: true, challengeId: regChallengeId, maskedEmail: email.replace(/(^.).*(@.*$)/, "$1***$2"), expiresInSeconds: 300 };
+      const newUser = {
+        id: "u-" + Utilities.getUuid().slice(0, 8),
+        username: username,
+        fullName: fullName,
+        email: email,
+        emailVerified: false,
+        otpVerifiedOnce: false,
+        role: role,
+        division: division,
+        passwordHash: hashPass_(password, salt),
+        approvalStatus: "PENDING",
+        createdAt: new Date().toISOString(),
+      };
+      db.users.push(newUser);
+      writeDb_(db);
+      syncUsersSheet_(db.users);
+      return { ok: true, pendingApproval: true, message: "Registration submitted! Your account awaits confirmation by the System Administrator. Once approved, you will complete a one-time 6-digit Email OTP on your first sign-in.", user: sanitizeUser_(newUser) };
     }
 
     if (method === "POST" && (pathname === "/api/auth/verify-register-otp" || pathname === "/api/auth/register/verify-otp")) {
@@ -1858,7 +1865,11 @@ function gasApiDispatch(req) {
       const uid = decodeURIComponent(pathname.slice("/api/users/".length, -7));
       const target = db.users.find(function (u) { return u.id === uid; });
       if (!target) return { ok: false, statusCode: 404, error: "User not found." };
+      const prevSt = target.approvalStatus || "PENDING";
       target.approvalStatus = String(body.approvalStatus || "APPROVED").toUpperCase();
+      if (target.approvalStatus === "APPROVED" && prevSt !== "APPROVED") {
+        target.otpVerifiedOnce = false;
+      }
       writeDb_(db);
       syncUsersSheet_(db.users);
       let emailNotification = null;

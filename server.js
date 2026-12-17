@@ -159,6 +159,32 @@ function verifyStatelessToken(token) {
   }
 }
 
+function createStatelessOtpChallenge(userId, email, otpCode, expiresAt) {
+  const codeHash = crypto.createHmac("sha256", SESSION_SECRET).update(`${userId}:${otpCode}`).digest("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({ uid: String(userId), em: String(email || ""), ch: codeHash, exp: expiresAt }),
+    "utf8"
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  return `v1otp.${payload}.${sig}`;
+}
+
+function parseStatelessOtpChallenge(challengeId) {
+  if (!challengeId || !String(challengeId).startsWith("v1otp.")) return null;
+  const parts = String(challengeId).split(".");
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  const expected = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  } catch (_) {
+    return null;
+  }
+}
+
 function sanitizeUser(u) {
   return {
     id: u.id,
@@ -166,6 +192,7 @@ function sanitizeUser(u) {
     fullName: u.fullName,
     email: u.email || "",
     emailVerified: !!u.emailVerified,
+    otpVerifiedOnce: u.otpVerifiedOnce !== false,
     role: u.role,
     division: u.division || "",
     approvalStatus: u.approvalStatus || "APPROVED",
@@ -2650,23 +2677,13 @@ async function handleApi(req, res, urlObj) {
         return sendJson(res, 400, { error: "Please select your Division / STO Section." });
       }
 
-      const now = Date.now();
-      for (const [cid, ch] of regOtpChallenges.entries()) {
-        if (ch.expiresAt < now) regOtpChallenges.delete(cid);
-      }
-
-      const otpCode = String(crypto.randomInt(100000, 1000000));
-      const sendRes = await sendRegistrationOtpEmail(db, fullName, username, email, otpCode);
-      if (!sendRes.ok) {
-        return sendJson(res, 502, { error: `Could not send verification OTP to ${maskEmailAddress(email)}: ${sendRes.error}` });
-      }
-
-      const pendingUser = {
+      const newUser = {
         id: "u-" + crypto.randomBytes(6).toString("hex"),
         username,
         fullName,
         email,
-        emailVerified: true,
+        emailVerified: false,
+        otpVerifiedOnce: false,
         role,
         division,
         approvalStatus: "PENDING",
@@ -2675,23 +2692,14 @@ async function handleApi(req, res, urlObj) {
         passwordHash: hashPassword(password),
         createdAt: new Date().toISOString(),
       };
-      const challengeId = "regotp-" + crypto.randomBytes(16).toString("hex");
-      regOtpChallenges.set(challengeId, {
-        pendingUser,
-        code: otpCode,
-        email,
-        expiresAt: now + 5 * 60 * 1000,
-        attempts: 0,
-        lastSentAt: now,
-      });
+      db.users.push(newUser);
+      writeDb(db);
 
-      return sendJson(res, 200, {
+      return sendJson(res, 201, {
         ok: true,
-        otpRequired: true,
-        challengeId,
-        maskedEmail: maskEmailAddress(email),
-        senderEmail: db.meta.senderEmail || "darrec8@gmail.com",
-        expiresInSec: 300,
+        pendingApproval: true,
+        message: "Registration submitted! Your account awaits confirmation by the System Administrator. Once approved, you will complete a one-time 6-digit Email OTP on your first sign-in.",
+        user: sanitizeUser(newUser),
       });
     }
 
@@ -2781,9 +2789,11 @@ async function handleApi(req, res, urlObj) {
         return sendJson(res, 403, { error: "Your registration request was declined by the System Administrator. Please contact your Admin." });
       }
 
+      // One-Time OTP ONLY on the user's first sign-in after Admin confirms registration (no repeated OTP on future logins!)
       const otpEnabled = db.meta.loginOtpEnabled !== false;
       const targetEmail = resolveUserOtpEmail(db, user);
-      if (otpEnabled && targetEmail) {
+      const needsOneTimeOtp = otpEnabled && !!targetEmail && user.otpVerifiedOnce === false;
+      if (needsOneTimeOtp) {
         // Purge expired challenges periodically
         const now = Date.now();
         for (const [cid, ch] of otpChallenges.entries()) {
@@ -2792,20 +2802,22 @@ async function handleApi(req, res, urlObj) {
         const otpCode = String(crypto.randomInt(100000, 1000000));
         const sendRes = await sendLoginOtpEmail(db, user, targetEmail, otpCode);
         if (!sendRes.ok) {
-          return sendJson(res, 502, { error: `Failed to send Login OTP email to ${maskEmailAddress(targetEmail)}: ${sendRes.error}` });
+          return sendJson(res, 502, { error: `Failed to send One-Time OTP email to ${maskEmailAddress(targetEmail)}: ${sendRes.error}` });
         }
-        const challengeId = "otp-" + crypto.randomBytes(16).toString("hex");
+        const expiresAt = now + 5 * 60 * 1000;
+        const challengeId = createStatelessOtpChallenge(user.id, targetEmail, otpCode, expiresAt);
         otpChallenges.set(challengeId, {
           userId: user.id,
           code: otpCode,
           email: targetEmail,
-          expiresAt: now + 5 * 60 * 1000,
+          expiresAt,
           attempts: 0,
           lastSentAt: now,
         });
         return sendJson(res, 200, {
           ok: true,
           otpRequired: true,
+          oneTimeOtp: true,
           challengeId,
           maskedEmail: maskEmailAddress(targetEmail),
           senderEmail: db.meta.senderEmail || "darrec8@gmail.com",
@@ -2819,71 +2831,105 @@ async function handleApi(req, res, urlObj) {
         ok: true,
         token,
         user: sanitizeUser(user),
-        otpSkippedNoEmail: otpEnabled && !targetEmail,
       });
     }
 
-    // AUTH: Verify Login OTP (Step 2)
+    // AUTH: Verify One-Time Login OTP (Step 2 — marks otpVerifiedOnce = true so user never needs OTP again!)
     if (method === "POST" && pathname === "/api/auth/verify-otp") {
       const body = await parseBody(req);
       const challengeId = String(body.challengeId || "").trim();
       const otp = String(body.otp || "").replace(/\s+/g, "").trim();
-      const ch = otpChallenges.get(challengeId);
-      if (!ch) {
-        return sendJson(res, 401, { error: "OTP session not found or already used. Please sign in again." });
-      }
-      if (Date.now() > ch.expiresAt) {
-        otpChallenges.delete(challengeId);
-        return sendJson(res, 401, { error: "OTP code has expired. Please click Resend OTP or sign in again." });
-      }
       if (!/^\d{6}$/.test(otp)) {
         return sendJson(res, 400, { error: "Please enter the 6-digit verification code sent to your email." });
       }
-      const a = Buffer.from(otp, "utf8");
-      const b = Buffer.from(ch.code, "utf8");
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        ch.attempts += 1;
-        if (ch.attempts >= 5) {
+      const ch = otpChallenges.get(challengeId);
+      let verifiedUserId = "";
+      if (ch) {
+        if (Date.now() > ch.expiresAt) {
           otpChallenges.delete(challengeId);
-          return sendJson(res, 401, { error: "Too many incorrect OTP attempts. Please sign in again to request a new code." });
+          return sendJson(res, 401, { error: "OTP code has expired. Please click Resend OTP or sign in again." });
         }
-        return sendJson(res, 401, { error: `Invalid OTP code. ${5 - ch.attempts} attempt(s) remaining.` });
+        const a = Buffer.from(otp, "utf8");
+        const b = Buffer.from(ch.code, "utf8");
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          ch.attempts += 1;
+          if (ch.attempts >= 5) {
+            otpChallenges.delete(challengeId);
+            return sendJson(res, 401, { error: "Too many incorrect OTP attempts. Please sign in again to request a new code." });
+          }
+          return sendJson(res, 401, { error: `Invalid OTP code. ${5 - ch.attempts} attempt(s) remaining.` });
+        }
+        verifiedUserId = ch.userId;
+        otpChallenges.delete(challengeId);
+      } else {
+        // Stateless HMAC fallback (works cleanly across Vercel serverless containers)
+        const parsed = parseStatelessOtpChallenge(challengeId);
+        if (!parsed || !parsed.uid || !parsed.ch) {
+          return sendJson(res, 401, { error: "OTP session not found or already used. Please sign in again." });
+        }
+        if (parsed.exp && Date.now() > parsed.exp) {
+          return sendJson(res, 401, { error: "OTP code has expired. Please sign in again." });
+        }
+        const expectedHash = crypto.createHmac("sha256", SESSION_SECRET).update(`${parsed.uid}:${otp}`).digest("base64url");
+        const a = Buffer.from(expectedHash, "utf8");
+        const b = Buffer.from(String(parsed.ch), "utf8");
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          return sendJson(res, 401, { error: "Invalid OTP code. Please check your email and try again." });
+        }
+        verifiedUserId = parsed.uid;
       }
-      const user = db.users.find((u) => u.id === ch.userId);
-      otpChallenges.delete(challengeId);
+
+      const user = db.users.find((u) => u.id === verifiedUserId);
       if (!user || user.approvalStatus !== "APPROVED") {
         return sendJson(res, 403, { error: "Account is no longer active." });
       }
+      user.otpVerifiedOnce = true;
+      user.emailVerified = true;
+      writeDb(db);
       const token = createToken(user.id);
       setSession(token, user.id);
       return sendJson(res, 200, { ok: true, token, user: sanitizeUser(user) });
     }
 
-    // AUTH: Resend Login OTP
+    // AUTH: Resend One-Time Login OTP
     if (method === "POST" && pathname === "/api/auth/resend-otp") {
       const body = await parseBody(req);
       const challengeId = String(body.challengeId || "").trim();
       const ch = otpChallenges.get(challengeId);
-      if (!ch) return sendJson(res, 404, { error: "OTP session expired. Please sign in again." });
+      const parsed = !ch ? parseStatelessOtpChallenge(challengeId) : null;
+      const targetUid = ch ? ch.userId : (parsed && parsed.uid);
+      if (!targetUid) return sendJson(res, 404, { error: "OTP session expired. Please sign in again." });
       const now = Date.now();
-      const waitSec = Math.ceil((20000 - (now - ch.lastSentAt)) / 1000);
-      if (waitSec > 0) {
-        return sendJson(res, 429, { error: `Please wait ${waitSec}s before requesting another OTP code.` });
+      if (ch) {
+        const waitSec = Math.ceil((20000 - (now - ch.lastSentAt)) / 1000);
+        if (waitSec > 0) {
+          return sendJson(res, 429, { error: `Please wait ${waitSec}s before requesting another OTP code.` });
+        }
       }
-      const user = db.users.find((u) => u.id === ch.userId);
+      const user = db.users.find((u) => u.id === targetUid);
       if (!user) return sendJson(res, 404, { error: "Account not found." });
+      const toEmail = (ch && ch.email) || (parsed && parsed.em) || resolveUserOtpEmail(db, user);
+      if (!toEmail) return sendJson(res, 400, { error: "No email address found for this account." });
       const newCode = String(crypto.randomInt(100000, 1000000));
-      const sendRes = await sendLoginOtpEmail(db, user, ch.email, newCode);
+      const sendRes = await sendLoginOtpEmail(db, user, toEmail, newCode);
       if (!sendRes.ok) {
         return sendJson(res, 502, { error: `Failed to resend OTP email: ${sendRes.error}` });
       }
-      ch.code = newCode;
-      ch.attempts = 0;
-      ch.lastSentAt = now;
-      ch.expiresAt = now + 5 * 60 * 1000;
+      const expiresAt = now + 5 * 60 * 1000;
+      const nextChallengeId = createStatelessOtpChallenge(user.id, toEmail, newCode, expiresAt);
+      if (ch) otpChallenges.delete(challengeId);
+      otpChallenges.set(nextChallengeId, {
+        userId: user.id,
+        code: newCode,
+        email: toEmail,
+        expiresAt,
+        attempts: 0,
+        lastSentAt: now,
+      });
       return sendJson(res, 200, {
         ok: true,
-        maskedEmail: maskEmailAddress(ch.email),
+        challengeId: nextChallengeId,
+        maskedEmail: maskEmailAddress(toEmail),
         expiresInSec: 300,
       });
     }
@@ -3866,9 +3912,14 @@ async function handleApi(req, res, urlObj) {
       }
       const target = db.users.find((u) => u.id === uid);
       if (!target) return sendJson(res, 404, { error: "User account not found." });
+      const prevStatus = target.approvalStatus || "PENDING";
       target.approvalStatus = nextStatus;
       target.approvedBy = user.fullName;
       target.approvedAt = getManilaNowString();
+      if (nextStatus === "APPROVED" && prevStatus !== "APPROVED") {
+        // Trigger one-time Email OTP on first sign-in after Admin confirms registration
+        target.otpVerifiedOnce = false;
+      }
       if (nextStatus !== "APPROVED") {
         // Revoke any active sessions belonging to this user
         for (const [tok, sessVal] of sessions.entries()) {

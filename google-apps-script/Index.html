@@ -2243,9 +2243,9 @@ thead .row-select-chk { accent-color: #f5c542; }
           <strong>Box A &amp; Box E Access:</strong> Encodes new Incoming documents and records final dispatch/return. Tracking Status updates automatically.
         </div>
         <div class="pending-policy-note">
-          ℹ️ <strong>Email OTP &amp; Admin Confirmation Required:</strong> We will send a 6-digit OTP to verify your email address first, then your account will await confirmation by the DAR RO VIII System Administrator.
+          ℹ️ <strong>Admin Confirmation &amp; One-Time OTP:</strong> Your registration will await confirmation by the DAR RO VIII System Administrator. Once approved, you will verify a <strong>one-time 6-digit Email OTP</strong> on your first sign-in.
         </div>
-        <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Send Email Verification OTP</button>
+        <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Submit Registration for Admin Approval</button>
       </form>
 
       <!-- REGISTRATION OTP VERIFICATION FORM (Step 2 of Register Account) -->
@@ -2936,8 +2936,8 @@ thead .row-select-chk { accent-color: #f5c542; }
                   Checking official sender email status...
                 </div>
                 <label class="field checkbox-field" id="set-login-otp-wrap">
-                  <span>Login Email OTP Security (2-Step Verification)</span>
-                  <label class="inline-check"><input type="checkbox" id="set-login-otp-enabled" checked /> Require <strong>6-digit Email OTP</strong> sent from <code>darrec8@gmail.com</code> on Login (for accounts with email set)</label>
+                  <span>One-Time Email OTP Security (After Admin Approval)</span>
+                  <label class="inline-check"><input type="checkbox" id="set-login-otp-enabled" checked /> Require a <strong>One-Time 6-digit Email OTP</strong> on first sign-in after Admin confirms registration (no repeated OTP on future logins)</label>
                 </label>
                 <div class="role-hint-box" id="drive-sync-status-box">
                   Checking Google Drive upload status...
@@ -11177,6 +11177,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) return showAuthError("otp-error", data.error || "Failed to resend OTP.");
+      if (data.challengeId) activeOtpChallengeId = data.challengeId;
       startOtpTimer(data.expiresInSec || 300);
       document.getElementById("otp-code-input").value = "";
       document.getElementById("otp-code-input").focus();
@@ -11205,7 +11206,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (payload.password !== payload.confirmPassword) {
       return showAuthError("register-error", "Passwords do not match.");
     }
-    await withLoading("Sending Verification OTP...", async () => {
+    await withLoading("Submitting Registration...", async () => {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -11228,11 +11229,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (data.pendingApproval) {
         e.target.reset();
         updateRegisterDivisionOptions();
-        okBox.innerHTML = `✅ <strong>Registration Submitted!</strong> Account <code>${esc(data.user.username)}</code> (${esc(data.user.fullName)}) is now <strong>Pending Admin Confirmation</strong>.`;
+        okBox.innerHTML = `✅ <strong>Registration Submitted!</strong> Account <code>${esc(data.user.username)}</code> (${esc(data.user.fullName)}) is now <strong>Pending Admin Confirmation</strong>. Once approved, you will complete a one-time Email OTP on your first sign-in.`;
         okBox.classList.add("show");
         showToast("Registration submitted — waiting for Admin confirmation.");
       }
-    }, "Sending 6-digit email verification code");
+    }, "Saving registration for Admin approval");
   });
 
   // Register OTP Verify (Step 2 — Verifies email & submits account for Admin confirmation!)

@@ -6900,6 +6900,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) return showAuthError("otp-error", data.error || "Failed to resend OTP.");
+      if (data.challengeId) activeOtpChallengeId = data.challengeId;
       startOtpTimer(data.expiresInSec || 300);
       document.getElementById("otp-code-input").value = "";
       document.getElementById("otp-code-input").focus();
@@ -6928,7 +6929,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (payload.password !== payload.confirmPassword) {
       return showAuthError("register-error", "Passwords do not match.");
     }
-    await withLoading("Sending Verification OTP...", async () => {
+    await withLoading("Submitting Registration...", async () => {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -6951,11 +6952,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (data.pendingApproval) {
         e.target.reset();
         updateRegisterDivisionOptions();
-        okBox.innerHTML = `✅ <strong>Registration Submitted!</strong> Account <code>${esc(data.user.username)}</code> (${esc(data.user.fullName)}) is now <strong>Pending Admin Confirmation</strong>.`;
+        okBox.innerHTML = `✅ <strong>Registration Submitted!</strong> Account <code>${esc(data.user.username)}</code> (${esc(data.user.fullName)}) is now <strong>Pending Admin Confirmation</strong>. Once approved, you will complete a one-time Email OTP on your first sign-in.`;
         okBox.classList.add("show");
         showToast("Registration submitted — waiting for Admin confirmation.");
       }
-    }, "Sending 6-digit email verification code");
+    }, "Saving registration for Admin approval");
   });
 
   // Register OTP Verify (Step 2 — Verifies email & submits account for Admin confirmation!)
