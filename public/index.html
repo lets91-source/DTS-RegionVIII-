@@ -797,6 +797,37 @@
                   <span>Google Apps Script Sync Web App URL (Live Cloud Sync for Sheet &amp; Drive PDFs)</span>
                   <input type="url" id="set-apps-script" class="input" placeholder="https://script.google.com/macros/s/.../exec" />
                 </label>
+
+                <div class="separate-sheets-box" id="separate-sheets-box">
+                  <div class="separate-sheets-head">
+                    <div>
+                      <strong>📊 Separate Google Sheet Databases (Per Module)</strong>
+                      <div class="muted-text" style="font-size:12px;">Use 4 dedicated Google Spreadsheets for Incoming, Outgoing, Issuances, and Mailing Process (leave blank to use the Master Sheet).</div>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-sm btn-primary" id="btn-setup-separate-sheets">✨ Auto-Create 4 Separate Sheets</button>
+                      <button type="button" class="btn btn-sm btn-outline" id="btn-sync-all-module-sheets">☁️ Sync All 4 Sheets Now</button>
+                    </div>
+                  </div>
+                  <div class="form-grid-2" style="margin-top:10px;">
+                    <label class="field">
+                      <span>📥 Incoming DTS Google Sheet URL <a id="link-inc-sheet" class="hidden" href="#" target="_blank" rel="noopener" style="margin-left:6px;font-weight:700;">Open ↗</a></span>
+                      <input type="url" id="set-inc-sheet-url" class="input" placeholder="Paste Incoming Google Sheet URL (or click Auto-Create)" />
+                    </label>
+                    <label class="field">
+                      <span>📤 Outgoing DTS Google Sheet URL <a id="link-out-sheet" class="hidden" href="#" target="_blank" rel="noopener" style="margin-left:6px;font-weight:700;">Open ↗</a></span>
+                      <input type="url" id="set-out-sheet-url" class="input" placeholder="Paste Outgoing Google Sheet URL (or click Auto-Create)" />
+                    </label>
+                    <label class="field">
+                      <span>📜 Official Issuances Google Sheet URL <a id="link-iss-sheet" class="hidden" href="#" target="_blank" rel="noopener" style="margin-left:6px;font-weight:700;">Open ↗</a></span>
+                      <input type="url" id="set-iss-sheet-url" class="input" placeholder="Paste Issuances Google Sheet URL (or click Auto-Create)" />
+                    </label>
+                    <label class="field">
+                      <span>📮 Mailing Process Google Sheet URL <a id="link-mail-sheet" class="hidden" href="#" target="_blank" rel="noopener" style="margin-left:6px;font-weight:700;">Open ↗</a></span>
+                      <input type="url" id="set-mail-sheet-url" class="input" placeholder="Paste Mailing Google Sheet URL (or click Auto-Create)" />
+                    </label>
+                  </div>
+                </div>
                 <div class="form-grid-2">
                   <label class="field">
                     <span>Official Sender Email (Outgoing Notifications)</span>

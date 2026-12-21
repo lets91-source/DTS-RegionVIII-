@@ -737,6 +737,27 @@ function extractDrivePdfObject(urlOrName, fallbackName = "Scanned_Document.pdf")
   return null;
 }
 
+function extractSpreadsheetId(val) {
+  const s = String(val || "").trim();
+  if (!s) return "";
+  const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return s;
+  return "";
+}
+
+function getModuleSpreadsheetId(db, moduleKey) {
+  const meta = (db && db.meta) || {};
+  const fallback = extractSpreadsheetId(meta.spreadsheetId || meta.spreadsheetUrl) || "1aGcUZqjCA0GSfKoxVLdNG64Q6udj2AZniRRK79r9OZE";
+  const map = {
+    incoming: extractSpreadsheetId(meta.incomingSheetId || meta.incomingSheetUrl),
+    outgoing: extractSpreadsheetId(meta.outgoingSheetId || meta.outgoingSheetUrl),
+    issuances: extractSpreadsheetId(meta.issuancesSheetId || meta.issuancesSheetUrl),
+    mailings: extractSpreadsheetId(meta.mailingsSheetId || meta.mailingsSheetUrl),
+  };
+  return map[moduleKey] || fallback;
+}
+
 async function hydrateDbFromGoogleSheetTabs(seedDb = null) {
   let baseDb = seedDb && typeof seedDb === "object" ? JSON.parse(JSON.stringify(seedDb)) : null;
   if (!baseDb) {
@@ -759,9 +780,10 @@ async function hydrateDbFromGoogleSheetTabs(seedDb = null) {
   const prevIssMap = new Map((baseDb.issuances || []).map((r) => [String(r.id || r.issuanceNo || "").trim().toLowerCase(), r]));
   const prevMailMap = new Map((baseDb.mailings || []).map((r) => [String(r.id || r.mailingNo || "").trim().toLowerCase(), r]));
 
-  const spreadsheetId =
-    (baseDb.meta && baseDb.meta.spreadsheetId) ||
-    "1aGcUZqjCA0GSfKoxVLdNG64Q6udj2AZniRRK79r9OZE";
+  const incSheetId = getModuleSpreadsheetId(baseDb, "incoming");
+  const outSheetId = getModuleSpreadsheetId(baseDb, "outgoing");
+  const issSheetId = getModuleSpreadsheetId(baseDb, "issuances");
+  const mailSheetId = getModuleSpreadsheetId(baseDb, "mailings");
   const issCats = Array.isArray(baseDb.meta && baseDb.meta.issuanceCategories) && baseDb.meta.issuanceCategories.length
     ? baseDb.meta.issuanceCategories
     : ["Order", "Finality", "RCLUPPI", "Resolution", "Erratum", "Writ of Execution", "Interlocutory", "Memo", "Notice"];
@@ -773,10 +795,10 @@ async function hydrateDbFromGoogleSheetTabs(seedDb = null) {
   const mailSheetName = (c) => "Mailing_" + String(c || "General").trim().replace(/[:\\/?*\[\]]+/g, " ").replace(/\s+/g, "_").slice(0, 85);
 
   const [incRes, outRes, issResults, mailResults] = await Promise.all([
-    fetchGoogleSheetGviz(spreadsheetId, "Incoming_DTS"),
-    fetchGoogleSheetGviz(spreadsheetId, "Outgoing_DTS"),
-    Promise.all(issCats.map((cat) => fetchGoogleSheetGviz(spreadsheetId, issSheetName(cat)).then((r) => ({ cat, r })))),
-    Promise.all(mailCouriers.map((c) => fetchGoogleSheetGviz(spreadsheetId, mailSheetName(c)).then((r) => ({ courier: c, r })))),
+    fetchGoogleSheetGviz(incSheetId, "Incoming_DTS"),
+    fetchGoogleSheetGviz(outSheetId, "Outgoing_DTS"),
+    Promise.all(issCats.map((cat) => fetchGoogleSheetGviz(issSheetId, issSheetName(cat)).then((r) => ({ cat, r })))),
+    Promise.all(mailCouriers.map((c) => fetchGoogleSheetGviz(mailSheetId, mailSheetName(c)).then((r) => ({ courier: c, r })))),
   ]);
 
   let hydratedAny = false;
@@ -1277,6 +1299,7 @@ async function syncIssuanceCategoryToSheet(db, category) {
     category: cat,
     columns,
     records,
+    spreadsheetId: getModuleSpreadsheetId(db, "issuances"),
   });
   const synced = !!(res.synced && res.json && res.json.ok);
   const sheetName = (res.json && res.json.sheetName) || `Issuance_${cat.replace(/\s+/g, "_")}`;
@@ -1379,6 +1402,7 @@ async function syncMailingCourierToSheet(db, courier) {
     action: "syncMailingTab",
     courier: c,
     records,
+    spreadsheetId: getModuleSpreadsheetId(db, "mailings"),
   });
   const synced = !!(res.synced && res.json && res.json.ok);
   const sheetName = (res.json && res.json.sheetName) || `Mailing_${c.replace(/\s+/g, "_")}`;
@@ -3365,7 +3389,7 @@ async function handleApi(req, res, urlObj) {
 
         db.incoming.unshift(record);
         writeDb(db);
-        const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertIncoming", record });
+        const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertIncoming", record, spreadsheetId: getModuleSpreadsheetId(db, "incoming") });
         return sendJson(res, 200, { ok: true, record, sync });
       }
 
@@ -3433,7 +3457,7 @@ async function handleApi(req, res, urlObj) {
 
       db.incoming[idx] = existing;
       writeDb(db);
-      const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertIncoming", record: existing });
+      const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertIncoming", record: existing, spreadsheetId: getModuleSpreadsheetId(db, "incoming") });
       return sendJson(res, 200, { ok: true, record: existing, sync, emailDispatch });
     }
 
@@ -3455,12 +3479,13 @@ async function handleApi(req, res, urlObj) {
       writeDb(db);
       let sync = { synced: false };
       if (db.meta.appsScriptUrl && targets.length) {
-        const batchRes = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncomingBatch", controlNos: targets }, 25000);
+        const incSid = getModuleSpreadsheetId(db, "incoming");
+        const batchRes = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncomingBatch", controlNos: targets, spreadsheetId: incSid }, 25000);
         if (batchRes.synced && batchRes.json && batchRes.json.ok) {
           sync = batchRes;
         } else {
           for (const cn of targets) {
-            await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncoming", controlNo: cn }, 10000);
+            await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncoming", controlNo: cn, spreadsheetId: incSid }, 10000);
           }
           sync = { synced: true };
         }
@@ -3477,7 +3502,7 @@ async function handleApi(req, res, urlObj) {
       const before = db.incoming.length;
       db.incoming = db.incoming.filter((r) => r.controlNo !== id);
       writeDb(db);
-      const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncoming", controlNo: id });
+      const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteIncoming", controlNo: id, spreadsheetId: getModuleSpreadsheetId(db, "incoming") });
       return sendJson(res, 200, { ok: true, deleted: before - db.incoming.length, sync });
     }
 
@@ -3570,7 +3595,7 @@ async function handleApi(req, res, urlObj) {
 
         db.outgoing.unshift(record);
         writeDb(db);
-        const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertOutgoing", record });
+        const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertOutgoing", record, spreadsheetId: getModuleSpreadsheetId(db, "outgoing") });
         return sendJson(res, 200, { ok: true, record, sync, emailDispatch });
       }
 
@@ -3625,7 +3650,7 @@ async function handleApi(req, res, urlObj) {
 
       db.outgoing[idx] = merged;
       writeDb(db);
-      const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertOutgoing", record: merged });
+      const sync = await postToAppsScript(db.meta.appsScriptUrl, { action: "upsertOutgoing", record: merged, spreadsheetId: getModuleSpreadsheetId(db, "outgoing") });
       return sendJson(res, 200, { ok: true, record: merged, sync, emailDispatch });
     }
 
@@ -3649,12 +3674,13 @@ async function handleApi(req, res, urlObj) {
       writeDb(db);
       let sync = { synced: false };
       if (db.meta.appsScriptUrl && sheetKeys.length) {
-        const batchRes = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoingBatch", recNos: sheetKeys }, 25000);
+        const outSid = getModuleSpreadsheetId(db, "outgoing");
+        const batchRes = await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoingBatch", recNos: sheetKeys, spreadsheetId: outSid }, 25000);
         if (batchRes.synced && batchRes.json && batchRes.json.ok) {
           sync = batchRes;
         } else {
           for (const rk of sheetKeys) {
-            await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoing", recNo: rk }, 10000);
+            await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoing", recNo: rk, spreadsheetId: outSid }, 10000);
           }
           sync = { synced: true };
         }
@@ -3674,7 +3700,7 @@ async function handleApi(req, res, urlObj) {
       writeDb(db);
       const sheetKey = target && (target.recNo || target.userDocNo);
       const sync = sheetKey
-        ? await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoing", recNo: sheetKey })
+        ? await postToAppsScript(db.meta.appsScriptUrl, { action: "deleteOutgoing", recNo: sheetKey, spreadsheetId: getModuleSpreadsheetId(db, "outgoing") })
         : { synced: false };
       return sendJson(res, 200, { ok: true, deleted: before - db.outgoing.length, sync });
     }
@@ -4146,6 +4172,20 @@ async function handleApi(req, res, urlObj) {
         if (user.role === "ADMIN" && body.clearSmtpPassword) {
           db.meta.smtpAppPassword = "";
         }
+        // Normalize separate Google Sheet URLs & IDs for Incoming, Outgoing, Issuances, Mailing
+        [
+          ["incomingSheetUrl", "incomingSheetId"],
+          ["outgoingSheetUrl", "outgoingSheetId"],
+          ["issuancesSheetUrl", "issuancesSheetId"],
+          ["mailingsSheetUrl", "mailingsSheetId"],
+        ].forEach(([uKey, idKey]) => {
+          if (nextMeta[uKey] !== undefined) {
+            const rawUrl = String(nextMeta[uKey] || "").trim();
+            const parsedId = extractSpreadsheetId(rawUrl);
+            nextMeta[uKey] = parsedId ? `https://docs.google.com/spreadsheets/d/${parsedId}/edit` : "";
+            nextMeta[idKey] = parsedId;
+          }
+        });
         db.meta = { ...db.meta, ...nextMeta };
       }
       if (Array.isArray(body.divisions)) db.divisions = body.divisions;
@@ -4161,6 +4201,7 @@ async function handleApi(req, res, urlObj) {
             toCategory: toCat,
             columns: getServerIssuanceColumnsFor(db, toCat),
             records: (db.issuances || []).filter((r) => r.category === toCat),
+            spreadsheetId: getModuleSpreadsheetId(db, "issuances"),
           });
         } else if (Array.isArray(body.issuanceCategories)) {
           // Ensure every newly added Issuance sub-category immediately gets its own tab in Google Sheets
@@ -4182,6 +4223,7 @@ async function handleApi(req, res, urlObj) {
             fromCourier: String(body.renameMailingCourier.from).trim(),
             toCourier: toC,
             records: (db.mailings || []).filter((r) => r.courier === toC),
+            spreadsheetId: getModuleSpreadsheetId(db, "mailings"),
           });
         } else if (Array.isArray(body.mailingCouriers)) {
           for (const c of db.meta.mailingCouriers || []) {
@@ -4192,6 +4234,46 @@ async function handleApi(req, res, urlObj) {
 
       const { smtpAppPassword: _masked, ...safeMeta } = db.meta;
       return sendJson(res, 200, { ok: true, meta: { ...safeMeta, hasSmtpPassword: !!_masked }, divisions: db.divisions });
+    }
+
+    // ADMIN: Auto-create & link 4 separate Google Spreadsheets (Incoming, Outgoing, Issuances, Mailing)
+    if (method === "POST" && pathname === "/api/sheets/setup-separate") {
+      if (user.role !== "ADMIN") return sendJson(res, 403, { error: "Admin access required." });
+      const gasUrl = getActiveAppsScriptUrl(db);
+      if (!gasUrl) return sendJson(res, 400, { error: "Configure your Google Apps Script Web App URL in Settings first." });
+      const gasRes = await postToAppsScript(gasUrl, { action: "setupSeparateSheets", db }, 60000);
+      if (!gasRes.synced || !gasRes.json || !gasRes.json.ok) {
+        const msg = (gasRes.json && gasRes.json.error) || gasRes.reason || "Could not create separate sheets.";
+        return sendJson(res, 502, {
+          error: msg.includes("Unknown action")
+            ? "Please paste the latest Code.gs into Apps Script and Deploy a New Version first to enable separate Google Sheets."
+            : msg,
+        });
+      }
+      const nextSheets = gasRes.json.sheets || {};
+      if (nextSheets.incoming) { db.meta.incomingSheetId = nextSheets.incoming.id; db.meta.incomingSheetUrl = nextSheets.incoming.url; }
+      if (nextSheets.outgoing) { db.meta.outgoingSheetId = nextSheets.outgoing.id; db.meta.outgoingSheetUrl = nextSheets.outgoing.url; }
+      if (nextSheets.issuances) { db.meta.issuancesSheetId = nextSheets.issuances.id; db.meta.issuancesSheetUrl = nextSheets.issuances.url; }
+      if (nextSheets.mailings) { db.meta.mailingsSheetId = nextSheets.mailings.id; db.meta.mailingsSheetUrl = nextSheets.mailings.url; }
+      writeDb(db);
+      return sendJson(res, 200, { ok: true, sheets: nextSheets, sync: gasRes.json.sync || {} });
+    }
+
+    // ADMIN: Push all current records to their configured separate Google Sheets
+    if (method === "POST" && pathname === "/api/sheets/sync-all") {
+      if (user.role !== "ADMIN") return sendJson(res, 403, { error: "Admin access required." });
+      const gasUrl = getActiveAppsScriptUrl(db);
+      if (!gasUrl) return sendJson(res, 400, { error: "Configure your Google Apps Script Web App URL in Settings first." });
+      const gasRes = await postToAppsScript(gasUrl, { action: "syncAllModuleSheets", db }, 60000);
+      if (!gasRes.synced || !gasRes.json || !gasRes.json.ok) {
+        const msg = (gasRes.json && gasRes.json.error) || gasRes.reason || "Could not sync separate sheets.";
+        return sendJson(res, 502, {
+          error: msg.includes("Unknown action")
+            ? "Please paste the latest Code.gs into Apps Script and Deploy a New Version first to enable separate Google Sheets sync."
+            : msg,
+        });
+      }
+      return sendJson(res, 200, gasRes.json);
     }
 
     return sendJson(res, 404, { error: "API endpoint not found" });

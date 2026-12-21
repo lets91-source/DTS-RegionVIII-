@@ -1876,6 +1876,23 @@ thead .row-select-chk { accent-color: #f5c542; }
   .quick-search-wrap input { width: 150px; }
 }
 
+/* Separate Google Sheet Databases Box (Settings) */
+.separate-sheets-box {
+  background: #f5faf7;
+  border: 1.5px solid #c6dccd;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.separate-sheets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--dar-dark);
+  font-size: 13.5px;
+}
+
 /* PHLPOST Certificate of Mailing Builder & Official Print Form */
 .phlcert-pouch-box {
   border: 1px solid #cfe0d5;

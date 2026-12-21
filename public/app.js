@@ -1115,6 +1115,20 @@ function populateSelects() {
   document.getElementById("set-sheet-url").value = sheetUrl;
   document.getElementById("set-drive-url").value = driveUrl;
   document.getElementById("set-apps-script").value = state.meta.appsScriptUrl || "";
+  [
+    ["set-inc-sheet-url", "link-inc-sheet", state.meta.incomingSheetUrl || ""],
+    ["set-out-sheet-url", "link-out-sheet", state.meta.outgoingSheetUrl || ""],
+    ["set-iss-sheet-url", "link-iss-sheet", state.meta.issuancesSheetUrl || ""],
+    ["set-mail-sheet-url", "link-mail-sheet", state.meta.mailingsSheetUrl || ""],
+  ].forEach(([inpId, linkId, urlVal]) => {
+    const inp = document.getElementById(inpId);
+    const lnk = document.getElementById(linkId);
+    if (inp) inp.value = urlVal;
+    if (lnk) {
+      lnk.href = urlVal || "#";
+      lnk.classList.toggle("hidden", !urlVal);
+    }
+  });
   const senderEmailVal = state.meta.senderEmail || "darrec8@gmail.com";
   document.getElementById("set-sender-email").value = senderEmailVal;
   const smtpPassWrap = document.getElementById("set-smtp-pass-wrap");
@@ -8314,6 +8328,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       driveFolderUrl: driveUrlVal || "https://drive.google.com/drive/folders/1JJwNkttWowxao0UIhR7k_hKXWI1L_eQC?usp=sharing",
       driveFolderId: folderMatch ? folderMatch[1] : (state.meta.driveFolderId || "1JJwNkttWowxao0UIhR7k_hKXWI1L_eQC"),
       appsScriptUrl: document.getElementById("set-apps-script").value.trim(),
+      incomingSheetUrl: (document.getElementById("set-inc-sheet-url")?.value || "").trim(),
+      outgoingSheetUrl: (document.getElementById("set-out-sheet-url")?.value || "").trim(),
+      issuancesSheetUrl: (document.getElementById("set-iss-sheet-url")?.value || "").trim(),
+      mailingsSheetUrl: (document.getElementById("set-mail-sheet-url")?.value || "").trim(),
       senderEmail: document.getElementById("set-sender-email").value.trim() || "darrec8@gmail.com",
     };
     const smtpPassVal = (document.getElementById("set-smtp-pass")?.value || "").trim();
@@ -8333,6 +8351,41 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!res.ok || !data.ok) return showToast(data.error || "Error saving settings", true);
     showToast("Settings updated successfully");
     await loadState();
+  });
+
+  // Admin: Auto-Create 4 Separate Google Sheets (Incoming, Outgoing, Issuances, Mailing)
+  document.getElementById("btn-setup-separate-sheets")?.addEventListener("click", async () => {
+    if (!confirm("Auto-create separate Google Spreadsheets for Incoming DTS, Outgoing DTS, Official Issuances, and Mailing Process and migrate current records into them?")) return;
+    try {
+      const res = await apiFetch("/api/sheets/setup-separate", {
+        method: "POST",
+        loadingText: "Creating 4 Separate Google Sheets...",
+        loadingSub: "Setting up Incoming, Outgoing, Issuances & Mailing databases",
+      });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data.ok) return showToast(data.error || "Failed to create separate sheets.", true);
+      showToast("✅ 4 Separate Google Sheets created, linked & synced!");
+      await loadState();
+    } catch (err) {
+      showToast(err.message || "Error creating separate sheets", true);
+    }
+  });
+
+  // Admin: Sync All 4 Separate Module Google Sheets Now
+  document.getElementById("btn-sync-all-module-sheets")?.addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/sheets/sync-all", {
+        method: "POST",
+        loadingText: "Syncing All 4 Google Sheet Databases...",
+        loadingSub: "Pushing Incoming, Outgoing, Issuances & Mailing records",
+      });
+      const data = await safeParseJsonResponse(res);
+      if (!res.ok || !data.ok) return showToast(data.error || "Failed to sync module sheets.", true);
+      showToast("☁️ Synced Incoming, Outgoing, Issuances & Mailing to their Google Sheets!");
+      await loadState();
+    } catch (err) {
+      showToast(err.message || "Error syncing sheets", true);
+    }
   });
 
   // Header Filter Dropdown Popovers, Search, & Year/Cat Controls

@@ -91,6 +91,108 @@ function getBook_() {
   return SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(SPREADSHEET_ID);
 }
 
+function extractSpreadsheetId_(val) {
+  const s = String(val || "").trim();
+  if (!s) return "";
+  const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return s;
+  return "";
+}
+
+function getModuleBook_(moduleKey, db, overrideId) {
+  const explicitId = extractSpreadsheetId_(overrideId);
+  const meta = (db && db.meta) || {};
+  const map = {
+    incoming: explicitId || extractSpreadsheetId_(meta.incomingSheetId || meta.incomingSheetUrl),
+    outgoing: explicitId || extractSpreadsheetId_(meta.outgoingSheetId || meta.outgoingSheetUrl),
+    issuances: explicitId || extractSpreadsheetId_(meta.issuancesSheetId || meta.issuancesSheetUrl),
+    mailings: explicitId || extractSpreadsheetId_(meta.mailingsSheetId || meta.mailingsSheetUrl),
+  };
+  const targetId = map[moduleKey] || "";
+  if (targetId && targetId !== SPREADSHEET_ID) {
+    try {
+      return SpreadsheetApp.openById(targetId);
+    } catch (_) {}
+  }
+  return getBook_();
+}
+
+function removeEmptyDefaultSheet_(ss, keepSheetName) {
+  try {
+    const def = ss.getSheetByName("Sheet1");
+    if (def && def.getName() !== keepSheetName && ss.getSheets().length > 1 && def.getLastRow() === 0) {
+      ss.deleteSheet(def);
+    }
+  } catch (_) {}
+}
+
+function ensureIncomingSheetTab_(ss) {
+  let sh = ss.getSheetByName("Incoming_DTS");
+  if (sh && sh.getLastRow() >= 3) return sh;
+  if (!sh) sh = ss.insertSheet("Incoming_DTS");
+  else sh.clearContents();
+  const r1 = ["DAR EASTERN VISAYAS REGIONAL OFFICE VIII — INCOMING DOCUMENT TRACKING LOG (Form DR08-STOR-F-001-REV-01)"];
+  while (r1.length < 36) r1.push("");
+  const r2 = new Array(36).fill("");
+  r2[0] = "BOX A: TO BE FILLED BY DAR 8 RECORDS STAFF";
+  r2[12] = "BOX B: RD / RD SECRETARY";
+  r2[17] = "BOX C: ARD / ARD SECRETARY";
+  r2[22] = "BOX D: ACTION TAKEN (DIVISION / SECTION)";
+  r2[31] = "BOX E: RECORDS DISPATCH & RETURN";
+  r2[35] = "TRACKING";
+  const r3 = [
+    "DTS Control No.", "Date Received", "Time Received", "Received By (Records)",
+    "Sender Name", "Sender Office / Agency", "Document Type", "Thru",
+    "Date of Document", "Ref. / Case / Title No.", "Subject", "Attachment(s)",
+    "RD Date/Time Recv.", "RD Received By", "RD Instructions To", "RD Instructions / Remarks", "RD Time Frame of Action",
+    "ARD Date/Time Recv.", "ARD Received By", "ARD Instructions To", "ARD Instructions / Remarks", "ARD Time Frame of Action",
+    "Assigned Division / Section", "Div. Date/Time Recv.", "Div. Received By", "Division Chief Instruction / Action Taken",
+    "Division Chief Name", "Date Acted", "Chosen Mode of Transmission", "Action Addressed To & Address", "Pouch Service for CC",
+    "Records Dispatch Mode", "Dispatch Details / Email / Tracking No.", "Returned to Records As", "Date Returned & Records Staff",
+    "Status",
+  ];
+  sh.getRange(1, 1, 3, 36).setValues([r1, r2, r3]);
+  sh.getRange(1, 1, 1, 36).setBackground("#0d3b1e").setFontColor("#ffffff").setFontWeight("bold");
+  sh.getRange(2, 1, 1, 36).setBackground("#e8f5e9").setFontColor("#0d3b1e").setFontWeight("bold");
+  sh.getRange(3, 1, 1, 36).setBackground("#1b5e20").setFontColor("#ffffff").setFontWeight("bold");
+  sh.setFrozenRows(3);
+  removeEmptyDefaultSheet_(ss, "Incoming_DTS");
+  return sh;
+}
+
+function ensureOutgoingSheetTab_(ss) {
+  let sh = ss.getSheetByName("Outgoing_DTS");
+  if (sh && sh.getLastRow() >= 3) return sh;
+  if (!sh) sh = ss.insertSheet("Outgoing_DTS");
+  else sh.clearContents();
+  const r1 = ["DAR EASTERN VISAYAS REGIONAL OFFICE VIII — OUTGOING DOCUMENT TRACKING LOG (DTS-OUTGOING)"];
+  while (r1.length < 26) r1.push("");
+  const r2 = new Array(26).fill("");
+  r2[0] = "BOX A: DOCUMENTS SOURCE";
+  r2[7] = "BOX B: DOC DESCRIPTION";
+  r2[9] = "BOX C: COUNTER-SIGNATURE & SIGNATURE";
+  r2[13] = "BOX D & E: RECIPIENT, RECORDS RELEASE & RETURN";
+  r2[25] = "TRACKING";
+  const r3 = [
+    "DAR8 Rec. No.", "Date Originated", "Originating Division / Section", "Subject",
+    "Attachment(s)", "Remarks", "Prepared / Signed By",
+    "Document Description", "Other Description",
+    "Counter Signature By", "Counter-Sign Instruction / Remarks", "Approved By", "Approval Instruction / Remarks",
+    "Returned To Originating Office", "Date / Received Back By", "Chosen Mode of Transmission",
+    "Recipient (To)", "Recipient Office", "Recipient Address",
+    "Records Date Received", "Records Time Received", "Records Received By",
+    "Final Dispatch Mode", "Dispatch Details / Email / Waybill No.", "Date Dispatched", "Status",
+  ];
+  sh.getRange(1, 1, 3, 26).setValues([r1, r2, r3]);
+  sh.getRange(1, 1, 1, 26).setBackground("#0d47a1").setFontColor("#ffffff").setFontWeight("bold");
+  sh.getRange(2, 1, 1, 26).setBackground("#e3f2fd").setFontColor("#0d47a1").setFontWeight("bold");
+  sh.getRange(3, 1, 1, 26).setBackground("#1565c0").setFontColor("#ffffff").setFontWeight("bold");
+  sh.setFrozenRows(3);
+  removeEmptyDefaultSheet_(ss, "Outgoing_DTS");
+  return sh;
+}
+
 function getManilaNow_() {
   return Utilities.formatDate(new Date(), "Asia/Manila", "MMM dd, yyyy h:mm a");
 }
@@ -138,22 +240,24 @@ function doPost(e) {
         result = { ok: false, error: "Missing db payload" };
       }
     }
-    else if (body.action === "upsertIncoming") result = writeIncomingRowDirect_(body.record);
-    else if (body.action === "upsertOutgoing") result = writeOutgoingRowDirect_(body.record);
-    else if (body.action === "deleteIncoming") result = deleteIncomingRowDirect_(body.controlNo);
+    else if (body.action === "upsertIncoming") result = writeIncomingRowDirect_(body.record, body.spreadsheetId);
+    else if (body.action === "upsertOutgoing") result = writeOutgoingRowDirect_(body.record, body.spreadsheetId);
+    else if (body.action === "deleteIncoming") result = deleteIncomingRowDirect_(body.controlNo, body.spreadsheetId);
     else if (body.action === "deleteIncomingBatch") {
-      (Array.isArray(body.controlNos) ? body.controlNos : []).forEach(function (cn) { deleteIncomingRowDirect_(cn); });
+      (Array.isArray(body.controlNos) ? body.controlNos : []).forEach(function (cn) { deleteIncomingRowDirect_(cn, body.spreadsheetId); });
       result = { ok: true };
     }
-    else if (body.action === "deleteOutgoing") result = deleteOutgoingRowDirect_(body.recNo);
+    else if (body.action === "deleteOutgoing") result = deleteOutgoingRowDirect_(body.recNo, body.spreadsheetId);
     else if (body.action === "deleteOutgoingBatch") {
-      (Array.isArray(body.recNos) ? body.recNos : []).forEach(function (rn) { deleteOutgoingRowDirect_(rn); });
+      (Array.isArray(body.recNos) ? body.recNos : []).forEach(function (rn) { deleteOutgoingRowDirect_(rn, body.spreadsheetId); });
       result = { ok: true };
     }
     else if (body.action === "syncIssuanceTab" || body.action === "upsertIssuance" || body.action === "deleteIssuance") result = syncIssuanceTabDirect_(body);
     else if (body.action === "renameIssuanceTab") result = renameIssuanceTabDirect_(body);
     else if (body.action === "syncMailingTab") result = syncMailingTabDirect_(body);
     else if (body.action === "renameMailingTab") result = renameMailingTabDirect_(body);
+    else if (body.action === "setupSeparateSheets") result = setupSeparateModuleSheets_(body.db || readDb_());
+    else if (body.action === "syncAllModuleSheets") result = syncAllModuleSheets_(body.db || readDb_());
     else if (body.action === "uploadPdf") result = savePdfToDriveFolder_(body, body.uploadedBy || "Records Staff");
     else if (body.action === "sendFurnishedCopyEmail") result = sendEmailDirect_(body);
     return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
@@ -506,43 +610,49 @@ function readDb_() {
   }
 
   // Reconcile incoming & outgoing against visible Incoming_DTS / Outgoing_DTS tabs
-  // so rows manually deleted in Google Sheets stay deleted in _DTS_JSON_Store
-  const incSheet = ss.getSheetByName("Incoming_DTS");
-  if (incSheet && Array.isArray(db.incoming)) {
-    const liveIncIds = {};
-    if (incSheet.getLastRow() >= 4) {
-      incSheet.getRange(4, 1, incSheet.getLastRow() - 3, 1).getValues().forEach(function (r) {
-        const cn = String(r[0] || "").trim().toLowerCase();
-        if (cn) liveIncIds[cn] = true;
+  // (using each module's dedicated Google Sheet if configured, otherwise the master sheet)
+  try {
+    const incBook = getModuleBook_("incoming", db);
+    const incSheet = incBook.getSheetByName("Incoming_DTS");
+    if (incSheet && Array.isArray(db.incoming)) {
+      const liveIncIds = {};
+      if (incSheet.getLastRow() >= 4) {
+        incSheet.getRange(4, 1, incSheet.getLastRow() - 3, 1).getValues().forEach(function (r) {
+          const cn = String(r[0] || "").trim().toLowerCase();
+          if (cn) liveIncIds[cn] = true;
+        });
+      }
+      const filteredInc = db.incoming.filter(function (rec) {
+        return !!liveIncIds[String(rec.controlNo || "").trim().toLowerCase()];
       });
+      if (filteredInc.length !== db.incoming.length) {
+        db.incoming = filteredInc;
+        writeDb_(db);
+      }
     }
-    const filteredInc = db.incoming.filter(function (rec) {
-      return !!liveIncIds[String(rec.controlNo || "").trim().toLowerCase()];
-    });
-    if (filteredInc.length !== db.incoming.length) {
-      db.incoming = filteredInc;
-      writeDb_(db);
-    }
-  }
-  const outSheet = ss.getSheetByName("Outgoing_DTS");
-  if (outSheet && Array.isArray(db.outgoing)) {
-    const liveOutIds = {};
-    if (outSheet.getLastRow() >= 4) {
-      outSheet.getRange(4, 1, outSheet.getLastRow() - 3, 1).getValues().forEach(function (r) {
-        const k = String(r[0] || "").trim().toLowerCase();
-        if (k) liveOutIds[k] = true;
+  } catch (_) {}
+  try {
+    const outBook = getModuleBook_("outgoing", db);
+    const outSheet = outBook.getSheetByName("Outgoing_DTS");
+    if (outSheet && Array.isArray(db.outgoing)) {
+      const liveOutIds = {};
+      if (outSheet.getLastRow() >= 4) {
+        outSheet.getRange(4, 1, outSheet.getLastRow() - 3, 1).getValues().forEach(function (r) {
+          const k = String(r[0] || "").trim().toLowerCase();
+          if (k) liveOutIds[k] = true;
+        });
+      }
+      const filteredOut = db.outgoing.filter(function (rec) {
+        const k1 = String(rec.recNo || "").trim().toLowerCase();
+        const k2 = String(rec.userDocNo || "").trim().toLowerCase();
+        return (k1 && liveOutIds[k1]) || (k2 && liveOutIds[k2]);
       });
+      if (filteredOut.length !== db.outgoing.length) {
+        db.outgoing = filteredOut;
+        writeDb_(db);
+      }
     }
-    const filteredOut = db.outgoing.filter(function (rec) {
-      const k1 = String(rec.recNo || "").trim().toLowerCase();
-      const k2 = String(rec.userDocNo || "").trim().toLowerCase();
-      return (k1 && liveOutIds[k1]) || (k2 && liveOutIds[k2]);
-    });
-    if (filteredOut.length !== db.outgoing.length) {
-      db.outgoing = filteredOut;
-      writeDb_(db);
-    }
-  }
+  } catch (_) {}
 
   // Ensure required fields always exist cleanly
   if (!db.meta) db.meta = {};
@@ -997,14 +1107,11 @@ function dispatchNotificationEmails_(db, codes, subject, lines, attachmentFile, 
   };
 }
 
-// ----------------- Google Sheets Tab Sync Helpers -----------------
-function writeIncomingRowDirect_(rec) {
-  const ss = getBook_();
-  const sh = ss.getSheetByName("Incoming_DTS");
-  if (!sh) return { ok: false, error: "Incoming_DTS tab not found" };
+// ----------------- Google Sheets Tab Sync Helpers (Supports Separate Spreadsheets per Module) -----------------
+function incomingRecordToSheetRow_(rec) {
   rec.assignedDivision = resolveAssignedDiv_(rec);
   rec.status = computeIncomingAutoStatus_(rec);
-  const rowVals = [
+  return [
     rec.controlNo, rec.dateReceived, rec.timeReceived, rec.receivedBy,
     rec.senderName, rec.senderOffice, rec.docType, rec.thru,
     rec.dateOfDoc, rec.refNo, rec.subject, rec.attachments,
@@ -1015,16 +1122,22 @@ function writeIncomingRowDirect_(rec) {
     rec.recordsDispatchMode, rec.dispatchDetails, rec.returnedAs, rec.dateReturnedBy,
     rec.status,
   ];
+}
+
+function writeIncomingRowDirect_(rec, targetSheetId) {
+  const ss = getModuleBook_("incoming", null, targetSheetId);
+  const sh = ensureIncomingSheetTab_(ss);
+  const rowVals = incomingRecordToSheetRow_(rec);
   const lastRow = Math.max(4, sh.getLastRow());
   const ids = sh.getRange(4, 1, lastRow - 3, 1).getValues().map(function (r) { return String(r[0] || ""); });
   const idx = ids.indexOf(String(rec.controlNo));
   const targetRow = idx >= 0 ? idx + 4 : ids.filter(Boolean).length + 4;
   sh.getRange(targetRow, 1, 1, 36).setValues([rowVals]);
-  return { ok: true, record: rec };
+  return { ok: true, record: rec, spreadsheetId: ss.getId() };
 }
 
-function deleteIncomingRowDirect_(controlNo) {
-  const ss = getBook_();
+function deleteIncomingRowDirect_(controlNo, targetSheetId) {
+  const ss = getModuleBook_("incoming", null, targetSheetId);
   const sh = ss.getSheetByName("Incoming_DTS");
   if (!sh) return { ok: true };
   const lastRow = Math.max(4, sh.getLastRow());
@@ -1034,13 +1147,22 @@ function deleteIncomingRowDirect_(controlNo) {
   return { ok: true };
 }
 
-function writeOutgoingRowDirect_(rec) {
-  const ss = getBook_();
-  const sh = ss.getSheetByName("Outgoing_DTS");
-  if (!sh) return { ok: false, error: "Outgoing_DTS tab not found" };
+function syncAllIncomingTabDirect_(records, targetSheetId) {
+  const ss = getModuleBook_("incoming", null, targetSheetId);
+  const sh = ensureIncomingSheetTab_(ss);
+  if (sh.getLastRow() >= 4) {
+    sh.getRange(4, 1, sh.getLastRow() - 3, 36).clearContent();
+  }
+  const rows = (records || []).slice().reverse().map(function (rec) { return incomingRecordToSheetRow_(Object.assign({}, rec)); });
+  if (rows.length) {
+    sh.getRange(4, 1, rows.length, 36).setValues(rows);
+  }
+  return { ok: true, synced: true, sheetName: "Incoming_DTS", spreadsheetId: ss.getId(), rowCount: rows.length };
+}
+
+function outgoingRecordToSheetRow_(rec) {
   const keyVal = String(rec.recNo || rec.userDocNo || rec.id || "");
-  if (!keyVal) return { ok: true };
-  const rowVals = [
+  return [
     keyVal, rec.dateOriginated, rec.originatingDivision, rec.subject,
     rec.attachments, rec.remarks, rec.preparedBy,
     rec.docDescription, rec.otherDescription,
@@ -1051,17 +1173,25 @@ function writeOutgoingRowDirect_(rec) {
     rec.finalDispatchMode, rec.dispatchDetails, rec.dateDispatched,
     rec.status || "Draft / Originating",
   ];
+}
+
+function writeOutgoingRowDirect_(rec, targetSheetId) {
+  const ss = getModuleBook_("outgoing", null, targetSheetId);
+  const sh = ensureOutgoingSheetTab_(ss);
+  const keyVal = String(rec.recNo || rec.userDocNo || rec.id || "");
+  if (!keyVal) return { ok: true };
+  const rowVals = outgoingRecordToSheetRow_(rec);
   const lastRow = Math.max(4, sh.getLastRow());
   const ids = sh.getRange(4, 1, lastRow - 3, 1).getValues().map(function (r) { return String(r[0] || ""); });
   let idx = rec.recNo ? ids.indexOf(String(rec.recNo)) : -1;
   if (idx < 0 && rec.userDocNo) idx = ids.indexOf(String(rec.userDocNo));
   const targetRow = idx >= 0 ? idx + 4 : ids.filter(Boolean).length + 4;
   sh.getRange(targetRow, 1, 1, 26).setValues([rowVals]);
-  return { ok: true, record: rec };
+  return { ok: true, record: rec, spreadsheetId: ss.getId() };
 }
 
-function deleteOutgoingRowDirect_(recNo) {
-  const ss = getBook_();
+function deleteOutgoingRowDirect_(recNo, targetSheetId) {
+  const ss = getModuleBook_("outgoing", null, targetSheetId);
   const sh = ss.getSheetByName("Outgoing_DTS");
   if (!sh || !recNo) return { ok: true };
   const lastRow = Math.max(4, sh.getLastRow());
@@ -1069,6 +1199,19 @@ function deleteOutgoingRowDirect_(recNo) {
   const idx = ids.indexOf(String(recNo));
   if (idx >= 0) sh.deleteRow(idx + 4);
   return { ok: true };
+}
+
+function syncAllOutgoingTabDirect_(records, targetSheetId) {
+  const ss = getModuleBook_("outgoing", null, targetSheetId);
+  const sh = ensureOutgoingSheetTab_(ss);
+  if (sh.getLastRow() >= 4) {
+    sh.getRange(4, 1, sh.getLastRow() - 3, 26).clearContent();
+  }
+  const rows = (records || []).slice().reverse().map(outgoingRecordToSheetRow_).filter(function (r) { return !!r[0]; });
+  if (rows.length) {
+    sh.getRange(4, 1, rows.length, 26).setValues(rows);
+  }
+  return { ok: true, synced: true, sheetName: "Outgoing_DTS", spreadsheetId: ss.getId(), rowCount: rows.length };
 }
 
 function getIssuanceSheetName_(category) {
@@ -1092,7 +1235,7 @@ function formatIssuanceCellForSheet_(rec, col) {
 }
 
 function syncIssuanceTabDirect_(body) {
-  const ss = getBook_();
+  const ss = getModuleBook_("issuances", null, body && body.spreadsheetId);
   const category = String(body.category || "General").trim();
   const sheetName = getIssuanceSheetName_(category);
   const cols = Array.isArray(body.columns) && body.columns.length ? body.columns : CASE_ISSUANCE_COLUMNS;
@@ -1119,16 +1262,17 @@ function syncIssuanceTabDirect_(body) {
   hdrRange.setFontWeight("bold");
   sh.setFrozenRows(1);
   sh.hideColumns(1);
-  return { ok: true, synced: true, sheetName: sheetName, rowCount: rows.length };
+  removeEmptyDefaultSheet_(ss, sheetName);
+  return { ok: true, synced: true, sheetName: sheetName, spreadsheetId: ss.getId(), rowCount: rows.length };
 }
 
 function renameIssuanceTabDirect_(body) {
-  const ss = getBook_();
+  const ss = getModuleBook_("issuances", null, body && body.spreadsheetId);
   const oldName = getIssuanceSheetName_(body.fromCategory);
   const newName = getIssuanceSheetName_(body.toCategory);
   const oldSh = ss.getSheetByName(oldName);
   if (oldSh && oldName !== newName && !ss.getSheetByName(newName)) oldSh.setName(newName);
-  return syncIssuanceTabDirect_({ category: body.toCategory, columns: body.columns, records: body.records });
+  return syncIssuanceTabDirect_({ category: body.toCategory, columns: body.columns, records: body.records, spreadsheetId: ss.getId() });
 }
 
 function getMailingSheetName_(courier) {
@@ -1137,7 +1281,7 @@ function getMailingSheetName_(courier) {
 }
 
 function syncMailingTabDirect_(body) {
-  const ss = getBook_();
+  const ss = getModuleBook_("mailings", null, body && body.spreadsheetId);
   const courier = String(body.courier || "PhilPost").trim();
   const sheetName = getMailingSheetName_(courier);
   const records = Array.isArray(body.records) ? body.records : [];
@@ -1185,16 +1329,82 @@ function syncMailingTabDirect_(body) {
   hdrRange.setFontWeight("bold");
   sh.setFrozenRows(1);
   sh.hideColumns(1);
-  return { ok: true, synced: true, sheetName: sheetName, rowCount: rows.length };
+  removeEmptyDefaultSheet_(ss, sheetName);
+  return { ok: true, synced: true, sheetName: sheetName, spreadsheetId: ss.getId(), rowCount: rows.length };
 }
 
 function renameMailingTabDirect_(body) {
-  const ss = getBook_();
+  const ss = getModuleBook_("mailings", null, body && body.spreadsheetId);
   const oldName = getMailingSheetName_(body.fromCourier);
   const newName = getMailingSheetName_(body.toCourier);
   const oldSh = ss.getSheetByName(oldName);
   if (oldSh && oldName !== newName && !ss.getSheetByName(newName)) oldSh.setName(newName);
-  return syncMailingTabDirect_({ courier: body.toCourier, records: body.records });
+  return syncMailingTabDirect_({ courier: body.toCourier, records: body.records, spreadsheetId: ss.getId() });
+}
+
+function syncAllModuleSheets_(db) {
+  if (!db) db = readDb_();
+  const meta = db.meta || {};
+  const incRes = syncAllIncomingTabDirect_(db.incoming || [], meta.incomingSheetId || meta.incomingSheetUrl);
+  const outRes = syncAllOutgoingTabDirect_(db.outgoing || [], meta.outgoingSheetId || meta.outgoingSheetUrl);
+  const issCats = Array.isArray(meta.issuanceCategories) && meta.issuanceCategories.length ? meta.issuanceCategories : DEFAULT_ISSUANCE_CATEGORIES;
+  const issRes = issCats.map(function (cat) {
+    return syncIssuanceTabDirect_({
+      category: cat,
+      columns: (meta.issuanceColumns && meta.issuanceColumns[cat]) || CASE_ISSUANCE_COLUMNS,
+      records: (db.issuances || []).filter(function (r) { return r.category === cat; }),
+      spreadsheetId: meta.issuancesSheetId || meta.issuancesSheetUrl,
+    });
+  });
+  const couriers = Array.isArray(meta.mailingCouriers) && meta.mailingCouriers.length ? meta.mailingCouriers : ["PhilPost", "JRS"];
+  const mailRes = couriers.map(function (c) {
+    return syncMailingTabDirect_({
+      courier: c,
+      records: (db.mailings || []).filter(function (r) { return r.courier === c; }),
+      spreadsheetId: meta.mailingsSheetId || meta.mailingsSheetUrl,
+    });
+  });
+  return {
+    ok: true,
+    syncedAt: getManilaNow_(),
+    incoming: incRes,
+    outgoing: outRes,
+    issuancesCount: issRes.length,
+    mailingsCount: mailRes.length,
+  };
+}
+
+function setupSeparateModuleSheets_(db) {
+  if (!db) db = readDb_();
+  if (!db.meta) db.meta = {};
+  const defs = [
+    { key: "incoming", idField: "incomingSheetId", urlField: "incomingSheetUrl", title: "DAR RO VIII DTS — Incoming Database" },
+    { key: "outgoing", idField: "outgoingSheetId", urlField: "outgoingSheetUrl", title: "DAR RO VIII DTS — Outgoing Database" },
+    { key: "issuances", idField: "issuancesSheetId", urlField: "issuancesSheetUrl", title: "DAR RO VIII DTS — Official Issuances Database" },
+    { key: "mailings", idField: "mailingsSheetId", urlField: "mailingsSheetUrl", title: "DAR RO VIII DTS — Mailing Process Database" },
+  ];
+  const sheets = {};
+  defs.forEach(function (d) {
+    let existingId = extractSpreadsheetId_(db.meta[d.idField] || db.meta[d.urlField]);
+    let ss = null;
+    if (existingId && existingId !== SPREADSHEET_ID) {
+      try { ss = SpreadsheetApp.openById(existingId); } catch (_) { ss = null; }
+    }
+    let created = false;
+    if (!ss) {
+      ss = SpreadsheetApp.create(d.title);
+      created = true;
+      try {
+        DriveApp.getFileById(ss.getId()).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (_) {}
+    }
+    db.meta[d.idField] = ss.getId();
+    db.meta[d.urlField] = ss.getUrl();
+    sheets[d.key] = { id: ss.getId(), url: ss.getUrl(), name: ss.getName(), created: created };
+  });
+  writeDb_(db);
+  const syncSummary = syncAllModuleSheets_(db);
+  return { ok: true, sheets: sheets, meta: db.meta, sync: syncSummary };
 }
 
 // ----------------- Unified Web App API Dispatcher -----------------
@@ -1949,7 +2159,14 @@ function gasApiDispatch(req) {
         }
       }
       if (body.meta && typeof body.meta === "object") {
-        ["regionalDirector", "incomingFormCode", "address", "telefax", "website", "driveFolderUrl", "driveFolderId", "appsScriptUrl", "senderEmail", "loginOtpEnabled"].forEach(function (k) {
+        [
+          "regionalDirector", "incomingFormCode", "address", "telefax", "website",
+          "driveFolderUrl", "driveFolderId", "appsScriptUrl", "senderEmail", "loginOtpEnabled",
+          "incomingSheetUrl", "incomingSheetId",
+          "outgoingSheetUrl", "outgoingSheetId",
+          "issuancesSheetUrl", "issuancesSheetId",
+          "mailingsSheetUrl", "mailingsSheetId",
+        ].forEach(function (k) {
           if (body.meta[k] !== undefined) db.meta[k] = body.meta[k];
         });
         const cfg = getBook_().getSheetByName("Lists_Config");
@@ -1963,6 +2180,16 @@ function gasApiDispatch(req) {
       }
       writeDb_(db);
       return { ok: true, meta: db.meta, divisions: db.divisions };
+    }
+
+    if (method === "POST" && pathname === "/api/sheets/setup-separate") {
+      if (user.role !== "ADMIN") return { ok: false, statusCode: 403, error: "Admin access required." };
+      return setupSeparateModuleSheets_(db);
+    }
+
+    if (method === "POST" && pathname === "/api/sheets/sync-all") {
+      if (user.role !== "ADMIN") return { ok: false, statusCode: 403, error: "Admin access required." };
+      return syncAllModuleSheets_(db);
     }
 
     return { ok: false, statusCode: 404, error: "API endpoint not found: " + method + " " + pathname };
