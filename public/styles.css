@@ -930,7 +930,9 @@ html.session-restoring #global-loader { display: flex !important; }
 .data-table tbody tr.sto-row { background: #fbfdfb; }
 .data-table tbody tr.total-row { background: var(--dar-green-soft); font-weight: 800; color: var(--dar-dark); }
 .data-table .num { text-align: center; }
-.actions-col { width: 195px; text-align: right; white-space: nowrap; }
+.actions-col,
+.data-table th.actions-col,
+.data-table td.actions-col { width: 195px; text-align: center !important; white-space: nowrap; }
 
 .code-pill { font-family: Consolas, "Courier New", monospace; font-weight: 700; color: var(--dar-dark); font-size: 12px; background: var(--dar-green-soft); padding: 3px 7px; border-radius: 6px; display: inline-block; }
 .code-pill.out { color: var(--dar-blue); background: var(--dar-blue-soft); }
