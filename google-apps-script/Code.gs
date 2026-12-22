@@ -1578,6 +1578,26 @@ function gasApiDispatch(req) {
     const user = getSessionUser_(db, token);
     if (!user) return { ok: false, statusCode: 401, error: "Authentication required. Please sign in." };
 
+    if (method === "POST" && pathname === "/api/auth/change-password") {
+      const currentPassword = String(body.currentPassword || "");
+      const newPassword = String(body.newPassword || "");
+      const confirmPassword = body.confirmPassword !== undefined ? String(body.confirmPassword || "") : newPassword;
+      if (!currentPassword) return { ok: false, statusCode: 400, error: "Please enter your current password." };
+      if (newPassword.length < 6) return { ok: false, statusCode: 400, error: "New password must be at least 6 characters long." };
+      if (newPassword !== confirmPassword) return { ok: false, statusCode: 400, error: "New password and confirmation do not match." };
+      if (newPassword === currentPassword) return { ok: false, statusCode: 400, error: "New password must be different from your current password." };
+      const oldSalt = String(user.passwordHash || "").split(":")[0];
+      if (hashPass_(currentPassword, oldSalt) !== user.passwordHash) {
+        return { ok: false, statusCode: 400, error: "Current password is incorrect." };
+      }
+      const newSalt = Utilities.getUuid().slice(0, 8);
+      user.passwordHash = hashPass_(newPassword, newSalt);
+      user.passwordUpdatedAt = getManilaNow_();
+      writeDb_(db);
+      syncUsersSheet_(db.users);
+      return { ok: true, message: "Password updated successfully." };
+    }
+
     if (method === "GET" && pathname === "/api/state") {
       const visibleIncoming = db.incoming.filter(function (doc) { return canUserViewIncoming_(user, doc); });
       const visibleOutgoing = db.outgoing.filter(function (doc) { return canUserViewOutgoing_(user, doc); });
@@ -2100,6 +2120,21 @@ function gasApiDispatch(req) {
       writeDb_(db);
       syncUsersSheet_(db.users);
       return { ok: true, user: sanitizeUser_(target) };
+    }
+
+    if (method === "PUT" && pathname.indexOf("/api/users/") === 0 && pathname.slice(-9) === "/password") {
+      if (user.role !== "ADMIN") return { ok: false, statusCode: 403, error: "Admin access required." };
+      const uid = decodeURIComponent(pathname.slice("/api/users/".length, -9));
+      const newPassword = String(body.newPassword || "");
+      if (newPassword.length < 6) return { ok: false, statusCode: 400, error: "New password must be at least 6 characters long." };
+      const target = db.users.find(function (u) { return u.id === uid; });
+      if (!target) return { ok: false, statusCode: 404, error: "User not found." };
+      const newSalt = Utilities.getUuid().slice(0, 8);
+      target.passwordHash = hashPass_(newPassword, newSalt);
+      target.passwordUpdatedAt = getManilaNow_();
+      writeDb_(db);
+      syncUsersSheet_(db.users);
+      return { ok: true, user: sanitizeUser_(target), message: 'Password reset for "' + target.username + '".' };
     }
 
     if (method === "DELETE" && pathname.indexOf("/api/users/") === 0) {

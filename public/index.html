@@ -222,6 +222,7 @@
           <strong>Eastern Visayas RO VIII</strong>
           <span>Sto. Niño Ext., Tacloban City</span>
         </div>
+        <button type="button" class="btn-sidebar-pw" id="btn-open-change-pw">🔑 Change Password</button>
         <button class="btn-logout" id="btn-logout">Sign Out</button>
       </div>
     </aside>
@@ -2095,6 +2096,87 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close="modal-philpost-cert">Cancel</button>
           <button type="submit" class="btn btn-primary">🖨️ Preview &amp; Print Certificate of Mailing</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CHANGE OWN PASSWORD (All Authenticated Users) -->
+  <div class="modal-backdrop" id="modal-change-password" aria-hidden="true">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-header dark">
+        <div>
+          <h2>🔑 Change Password</h2>
+          <p id="cpw-account-sub">Update the sign-in password for your DTS account</p>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-change-password" aria-label="Close">✕</button>
+      </div>
+      <form id="form-change-password">
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="auth-error" id="cpw-error"></div>
+          <div class="field">
+            <label for="cpw-current">Current Password *</label>
+            <div class="password-wrap">
+              <input id="cpw-current" name="currentPassword" type="password" class="input" required autocomplete="current-password" placeholder="Enter your current password" />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw aria-label="Show password">👁️ Show</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="cpw-new">New Password * (min. 6 characters)</label>
+            <div class="password-wrap">
+              <input id="cpw-new" name="newPassword" type="password" class="input" required minlength="6" autocomplete="new-password" placeholder="Enter new password" />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw aria-label="Show password">👁️ Show</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="cpw-confirm">Confirm New Password *</label>
+            <div class="password-wrap">
+              <input id="cpw-confirm" name="confirmPassword" type="password" class="input" required minlength="6" autocomplete="new-password" placeholder="Re-enter new password" />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw aria-label="Show password">👁️ Show</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modal-change-password">Cancel</button>
+          <button type="submit" class="btn btn-primary">🔑 Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADMIN RESET USER PASSWORD -->
+  <div class="modal-backdrop" id="modal-admin-reset-pw" aria-hidden="true">
+    <div class="modal" style="max-width:460px;">
+      <div class="modal-header dark">
+        <div>
+          <h2>🔑 Reset User Password</h2>
+          <p id="arpw-target-sub">Set a new temporary password for this account</p>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-admin-reset-pw" aria-label="Close">✕</button>
+      </div>
+      <form id="form-admin-reset-pw">
+        <input type="hidden" id="arpw-uid" name="uid" />
+        <input type="hidden" id="arpw-username" name="username" />
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="auth-error" id="arpw-error"></div>
+          <div class="field">
+            <label for="arpw-new">New Password * (min. 6 characters)</label>
+            <div class="password-wrap">
+              <input id="arpw-new" name="newPassword" type="password" class="input" required minlength="6" autocomplete="new-password" placeholder="Enter new password" />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw aria-label="Show password">👁️ Show</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="arpw-confirm">Confirm New Password *</label>
+            <div class="password-wrap">
+              <input id="arpw-confirm" name="confirmPassword" type="password" class="input" required minlength="6" autocomplete="new-password" placeholder="Re-enter new password" />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw aria-label="Show password">👁️ Show</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close="modal-admin-reset-pw">Cancel</button>
+          <button type="submit" class="btn btn-primary">✓ Save New Password</button>
         </div>
       </form>
     </div>

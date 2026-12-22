@@ -431,7 +431,9 @@ function inferApiLoadingMeta(url, method = "GET") {
   }
   if (url.startsWith("/api/users/") && url.endsWith("/status")) return { title: "Updating Account Status...", sub: "Applying administrator confirmation" };
   if (url.startsWith("/api/users/") && url.endsWith("/email")) return { title: "Updating Account Email...", sub: "Saving Login OTP email address" };
+  if (url.startsWith("/api/users/") && url.endsWith("/password")) return { title: "Resetting User Password...", sub: "Updating credentials & syncing database" };
   if (url.startsWith("/api/users/")) return { title: "Removing User Account...", sub: "Updating user directory" };
+  if (url.startsWith("/api/auth/change-password")) return { title: "Updating Your Password...", sub: "Securing your account & syncing database" };
   if (url.startsWith("/api/settings")) return { title: "Saving System Settings...", sub: "Updating DAR RO VIII configuration" };
   if (url.startsWith("/api/test-drive")) return { title: "Testing Google Drive Upload...", sub: "Verifying Drive folder connection" };
   if (url.startsWith("/api/test-email")) return { title: "Sending Test Email...", sub: "Testing official DAR RO VIII sender email" };
@@ -4255,7 +4257,7 @@ function renderAdminUsers() {
           ? `<span class="badge badge-overdue">REJECTED</span>`
           : `<span class="badge badge-completed">APPROVED</span>`;
 
-      let actions = `<span class="muted-text">Current Admin</span>`;
+      let actions = `<span class="muted-text" style="margin-right:6px;">Current Admin</span><button type="button" class="btn btn-sm btn-outline" onclick="openChangePasswordModal()">🔑 Change PW</button>`;
       if (u.id !== currentUser.id) {
         const btns = [];
         if (st === "PENDING") {
@@ -4265,6 +4267,7 @@ function renderAdminUsers() {
           btns.push(`<button class="btn btn-sm btn-primary" onclick="setUserApproval('${esc(u.id)}','APPROVED','${esc(u.fullName)}')">✓ Approve</button>`);
           btns.push(`<button class="btn btn-sm btn-danger" onclick="deleteUserAccount('${esc(u.id)}','${esc(u.username)}')">Remove</button>`);
         } else {
+          btns.push(`<button class="btn btn-sm btn-outline" onclick="openAdminResetPasswordModal('${esc(u.id)}','${esc(u.username)}','${esc(u.fullName)}')">🔑 Reset PW</button>`);
           btns.push(`<button class="btn btn-sm btn-outline" onclick="setUserApproval('${esc(u.id)}','REJECTED','${esc(u.fullName)}')">Suspend</button>`);
           btns.push(`<button class="btn btn-sm btn-danger" onclick="deleteUserAccount('${esc(u.id)}','${esc(u.username)}')">Remove</button>`);
         }
@@ -4294,6 +4297,48 @@ function renderAdminUsers() {
     })
     .join("");
 }
+
+function resetModalPasswordToggles(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return;
+  modal.querySelectorAll(".password-wrap input").forEach((inp) => { inp.type = "password"; });
+  modal.querySelectorAll("[data-toggle-pw]").forEach((btn) => {
+    btn.textContent = "👁️ Show";
+    btn.setAttribute("aria-label", "Show password");
+  });
+}
+
+window.openChangePasswordModal = function () {
+  const form = document.getElementById("form-change-password");
+  if (form) form.reset();
+  resetModalPasswordToggles("modal-change-password");
+  showAuthError("cpw-error", "");
+  const sub = document.getElementById("cpw-account-sub");
+  if (sub && currentUser) {
+    sub.textContent = `Account: ${currentUser.fullName} (@${currentUser.username})`;
+  }
+  openModal("modal-change-password");
+  setTimeout(() => {
+    const inp = document.getElementById("cpw-current");
+    if (inp) inp.focus();
+  }, 60);
+};
+
+window.openAdminResetPasswordModal = function (uid, uname, fullName) {
+  const form = document.getElementById("form-admin-reset-pw");
+  if (form) form.reset();
+  resetModalPasswordToggles("modal-admin-reset-pw");
+  showAuthError("arpw-error", "");
+  document.getElementById("arpw-uid").value = uid;
+  document.getElementById("arpw-username").value = uname;
+  const sub = document.getElementById("arpw-target-sub");
+  if (sub) sub.textContent = `Resetting password for ${fullName || uname} (@${uname})`;
+  openModal("modal-admin-reset-pw");
+  setTimeout(() => {
+    const inp = document.getElementById("arpw-new");
+    if (inp) inp.focus();
+  }, 60);
+};
 
 window.editUserEmail = async function (uid, uname, currentEmail) {
   const next = prompt(`Set Login OTP Email Address for "${uname}" (leave blank to clear):`, currentEmail || "");
@@ -7027,6 +7072,82 @@ document.addEventListener("DOMContentLoaded", async () => {
     showAuthError("reg-otp-error", "");
     showAuthForm("register");
   });
+
+  // Change Password (self-service for all logged-in users)
+  const btnOpenChangePw = document.getElementById("btn-open-change-pw");
+  if (btnOpenChangePw) {
+    btnOpenChangePw.addEventListener("click", () => window.openChangePasswordModal());
+  }
+  const formChangePw = document.getElementById("form-change-password");
+  if (formChangePw) {
+    formChangePw.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showAuthError("cpw-error", "");
+      const currentPassword = document.getElementById("cpw-current").value;
+      const newPassword = document.getElementById("cpw-new").value;
+      const confirmPassword = document.getElementById("cpw-confirm").value;
+      if (newPassword.length < 6) {
+        return showAuthError("cpw-error", "New password must be at least 6 characters long.");
+      }
+      if (newPassword !== confirmPassword) {
+        return showAuthError("cpw-error", "New password and confirmation do not match.");
+      }
+      if (newPassword === currentPassword) {
+        return showAuthError("cpw-error", "New password must be different from your current password.");
+      }
+      try {
+        const res = await apiFetch("/api/auth/change-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+        });
+        const data = await safeParseJsonResponse(res);
+        if (!res.ok || !data.ok) {
+          return showAuthError("cpw-error", data.error || "Failed to update password.");
+        }
+        formChangePw.reset();
+        closeModal("modal-change-password");
+        showToast(data.message || "Your password has been updated successfully.");
+      } catch (err) {
+        showAuthError("cpw-error", err.message || "Unable to update password right now.");
+      }
+    });
+  }
+
+  // Admin Reset User Password modal submit
+  const formAdminResetPw = document.getElementById("form-admin-reset-pw");
+  if (formAdminResetPw) {
+    formAdminResetPw.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showAuthError("arpw-error", "");
+      const uid = document.getElementById("arpw-uid").value;
+      const uname = document.getElementById("arpw-username").value;
+      const newPassword = document.getElementById("arpw-new").value;
+      const confirmPassword = document.getElementById("arpw-confirm").value;
+      if (newPassword.length < 6) {
+        return showAuthError("arpw-error", "New password must be at least 6 characters long.");
+      }
+      if (newPassword !== confirmPassword) {
+        return showAuthError("arpw-error", "New password and confirmation do not match.");
+      }
+      try {
+        const res = await apiFetch(`/api/users/${encodeURIComponent(uid)}/password`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ newPassword }),
+        });
+        const data = await safeParseJsonResponse(res);
+        if (!res.ok || !data.ok) {
+          return showAuthError("arpw-error", data.error || "Failed to reset password.");
+        }
+        formAdminResetPw.reset();
+        closeModal("modal-admin-reset-pw");
+        showToast(data.message || `Password reset for "${uname}".`);
+      } catch (err) {
+        showAuthError("arpw-error", err.message || "Unable to reset password right now.");
+      }
+    });
+  }
 
   // Logout
   document.getElementById("btn-logout").addEventListener("click", async () => {

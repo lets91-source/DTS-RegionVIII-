@@ -3065,6 +3065,38 @@ async function handleApi(req, res, urlObj) {
     setSession(refreshedToken, user.id);
     res._refreshedToken = refreshedToken;
 
+    // AUTH: Change Own Password (all authenticated users)
+    if (method === "POST" && pathname === "/api/auth/change-password") {
+      const body = await parseBody(req);
+      const currentPassword = String(body.currentPassword || "");
+      const newPassword = String(body.newPassword || "");
+      const confirmPassword = body.confirmPassword !== undefined ? String(body.confirmPassword || "") : newPassword;
+      if (!currentPassword) {
+        return sendJson(res, 400, { error: "Please enter your current password." });
+      }
+      if (newPassword.length < 6) {
+        return sendJson(res, 400, { error: "New password must be at least 6 characters long." });
+      }
+      if (newPassword !== confirmPassword) {
+        return sendJson(res, 400, { error: "New password and confirmation do not match." });
+      }
+      if (newPassword === currentPassword) {
+        return sendJson(res, 400, { error: "New password must be different from your current password." });
+      }
+      if (!verifyPassword(currentPassword, user.passwordHash)) {
+        return sendJson(res, 400, { error: "Current password is incorrect." });
+      }
+      user.passwordHash = hashPassword(newPassword);
+      user.passwordUpdatedAt = getManilaNowString();
+      // Revoke other active sessions for this user while keeping the current session alive
+      for (const [tok, sessVal] of sessions.entries()) {
+        const sessUid = typeof sessVal === "string" ? sessVal : (sessVal && sessVal.userId);
+        if (sessUid === user.id && tok !== refreshedToken) sessions.delete(tok);
+      }
+      writeDb(db);
+      return sendJson(res, 200, { ok: true, message: "Password updated successfully." });
+    }
+
     // GET full state (excludes password hashes & raw SMTP password; incoming documents scoped per user role!)
     if (method === "GET" && pathname === "/api/state") {
       const sa = loadServiceAccount();
@@ -4003,6 +4035,29 @@ async function handleApi(req, res, urlObj) {
       target.email = email;
       writeDb(db);
       return sendJson(res, 200, { ok: true, user: sanitizeUser(target) });
+    }
+
+    // ADMIN: Reset User Account Password
+    if (method === "PUT" && pathname.startsWith("/api/users/") && pathname.endsWith("/password")) {
+      if (user.role !== "ADMIN") return sendJson(res, 403, { error: "Admin access required." });
+      const uid = decodeURIComponent(pathname.slice("/api/users/".length, -"/password".length));
+      const body = await parseBody(req);
+      const newPassword = String(body.newPassword || "");
+      if (newPassword.length < 6) {
+        return sendJson(res, 400, { error: "New password must be at least 6 characters long." });
+      }
+      const target = db.users.find((u) => u.id === uid);
+      if (!target) return sendJson(res, 404, { error: "User account not found." });
+      target.passwordHash = hashPassword(newPassword);
+      target.passwordUpdatedAt = getManilaNowString();
+      if (uid !== user.id) {
+        for (const [tok, sessVal] of sessions.entries()) {
+          const sessUid = typeof sessVal === "string" ? sessVal : (sessVal && sessVal.userId);
+          if (sessUid === uid) sessions.delete(tok);
+        }
+      }
+      writeDb(db);
+      return sendJson(res, 200, { ok: true, user: sanitizeUser(target), message: `Password reset for "${target.username}".` });
     }
 
     // ADMIN: Approve / Reject user account
